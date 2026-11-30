@@ -120,6 +120,16 @@ A passing check doesn't guarantee a good print.
 - The time estimate models Klipper-style junction speeds with the U1's limits (500 mm/s, accelerations from the file, 8 mm/s square-corner velocity from the firmware config) plus the slicer's tool-change time. It skips heat-up waits and the start routine.
 - The collision check keeps a 1 mm height map of printed plastic and tests every travel move against it. The path to and from a dock is approximated, because the firmware controls that move.
 
+## Versions
+
+- `index.html`: the viewer as it runs today. The launcher serves this one.
+- `v2/index.html`: the same viewer in Yarden Amir's skin, from design system v2. It has EB Garamond and IBM Plex Mono, tape labels, hang tags, hand-ruled lines, and a paper grain. The stage is drawn as a line drawing on white (charcoal in dark mode), and the current move is marked in the laser's red. Layout, controls and behaviour are unchanged.
+
+### Build scripts
+
+- `tools/skin.py` writes `v2/index.html` from `index.html`. It adds one skin stylesheet and recolours the 3D stage from the skin's colour tokens. Every swap must match exactly once, so a change to `index.html` that breaks the skin stops the build instead of passing quietly. To rebuild: `python3 tools/skin.py`.
+- `tools/no-orphans.js` keeps the last word of a text block from sitting alone on its line. `tools/check_orphans.js` checks a page at ten widths from 320px to 1440px (`node tools/check_orphans.js <url>`).
+
 ## Limits
 
 - Tested with generated files, U1 headers from Snapmaker Orca and OrcaSlicer, and files from public repositories. A complete real Snapmaker Orca U1 print file wasn't available for testing.
