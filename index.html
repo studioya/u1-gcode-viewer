@@ -1531,6 +1531,8 @@ function startWorker() {
   return worker;
 }
 function showLoading(on, title) { $('loading').hidden = !on; if (title) $('loadTitle').textContent = title; }
+// ?file=<name>&send=1 (from the calibration page's Send to printer button): open the send dialog once the file is in
+let pendingSend = new URLSearchParams(location.search).get('send') === '1';
 function load(source, name, sample) {
   setPlaying(false);
   isSample = sample; srcBlob = source instanceof Blob ? source : new Blob([source]);
@@ -1573,6 +1575,7 @@ function onLoaded(m, name, size, ms) {
   state.lmin = 0; setLayers(0, L);
   fitView('iso');
   showLoading(false);
+  if (pendingSend && !isSample) { pendingSend = false; openSend(); }
 }
 
 // ---------- file input & drag-and-drop ----------

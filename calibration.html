@@ -59,6 +59,8 @@ a { color: inherit; }
 .head .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .head .meta { grid-column: 2 / 4; font-size: 12px; color: var(--muted); }
 .it { white-space: nowrap; }
+.file-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.file-actions .btn { text-decoration: none; }
 .prog { height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; grid-column: 1 / 4; }
 .prog i { display: block; height: 100%; background: var(--ok); }
 .fhead { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
@@ -258,6 +260,15 @@ async function refresh() {
   render();
 }
 
+// Send to printer opens the file in the viewer with its send dialog open: the viewer checks the file and the
+// printer (reachable, idle) and asks before starting a print. Open in viewer just shows it.
+const viewerUrl = (file, send) => `./?file=${encodeURIComponent(file)}${send ? '&send=1' : ''}`;
+function fileActions(file, small) {
+  const s = small ? ' small' : '';
+  return `<span class="row file-actions"><a class="btn primary${s}" href="${viewerUrl(file, true)}">Send to printer</a>
+    <a class="btn${s}" href="${viewerUrl(file)}">Open in viewer</a></span>`;
+}
+
 // ---------- tabs ----------
 const tabs = ['filaments', 'printer', 'plates', 'history'];
 function showTab(t) {
@@ -434,7 +445,7 @@ function resultForm(p, rec) {
   return `<form class="box" data-record="${esc(p.id)}" novalidate>
     <div class="row"><div class="grow"><span class="tname">Record what it showed</span>
       <div class="status">Printed from <span class="file">${esc(p.file)}</span>, ${when(p.date)}</div></div>
-      <a class="btn small" href="./?file=${encodeURIComponent(p.file)}" target="_blank" rel="noopener">Open in viewer</a></div>
+      ${fileActions(p.file, true)}</div>
     ${p.notes?.length ? `<ul class="notes">${p.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
     <div class="fields">${fields}</div>
     ${hoodField('hood-' + p.id, rec)}
@@ -523,7 +534,7 @@ function wireTests(root) {
     say(msg, '', 'Writing the G-code…');
     try {
       const r = await call('api/cal/generate', { test: t.id, filament: form.dataset.fil || null, head, params });
-      lastGen[key] = `Saved <span class="file">${esc(r.file)}</span> to the U1 jobs folder. <a href="./?file=${encodeURIComponent(r.file)}" target="_blank" rel="noopener">Open it in the viewer</a> to check it and send it to the printer. Record the result below once it's printed.`;
+      lastGen[key] = `Saved <span class="file">${esc(r.file)}</span> to the U1 jobs folder. Record the result below once it's printed.${fileActions(r.file)}`;
       await refresh();
     } catch (e) { btn.disabled = false; say(msg, 'bad', esc(e.message)); }
   }));
@@ -774,7 +785,7 @@ async function checkPlate(make) {
       const r = await call('api/cal/plate/generate', { jobs });
       platePlan = r.plan;
       await refresh();
-      say($('plateMsg'), 'ok', `Saved <span class="file">${esc(r.file)}</span>: ${r.layers} layers and ${r.swaps} head swap${r.swaps === 1 ? '' : 's'}. <a href="./?file=${encodeURIComponent(r.file)}" target="_blank" rel="noopener">Open it in the viewer</a>. Each print's result goes in on the Filaments tab, as usual.`);
+      say($('plateMsg'), 'ok', `Saved <span class="file">${esc(r.file)}</span>: ${r.layers} layers and ${r.swaps} head swap${r.swaps === 1 ? '' : 's'}. Each print's result goes in on the Filaments tab, as usual.${fileActions(r.file)}`);
     } else {
       platePlan = await call('api/cal/plate/plan', { jobs });
       drawPlate();

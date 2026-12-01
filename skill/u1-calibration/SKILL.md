@@ -30,13 +30,15 @@ python -m u1cal plate <test>:<filament>[:<head>] ... [--plan]  # up to 4 prints 
 
 The temperature tower is OrcaSlicer's own model, sliced by the installed Snapmaker Orca (`orca.py`); its blocks are embossed with their temperatures in 5°C steps, so ranges snap to multiples of 5 between 170 and 350. Its result takes `looks` (best-looking block), `strongest` (strongest when snapped) and `pick` (the temperature to use, usually the hottest block that still looks clean). Temperature towers share a plate only with other temperature towers.
 
-Tests, in the order to run them per filament: `temp_tower`, `flow`, `pressure_advance`, `retraction`, `max_flow`, `cooling`, `dimensions`. Printer-level: `head_alignment` (needs filament in at least two heads, ideally contrasting colours against head 1).
+Max volumetric flow is OrcaSlicer's own max flowrate test, also sliced by Snapmaker Orca: a 180x100mm comb printed as one 0.7mm wall in vase mode (0.32mm layers), its speed raised every layer so the flow at height h mm is `start + h x step` mm³/s (`step` is mm³/s per 1mm of height; Orca cuts it at `(end - start + 1) / step` mm). Run it at the filament's calibrated temperature. Its result `pick` is the flow at the highest whole millimetre where the wall is still clean (Yarden measures with calipers where it first goes thin, gappy, matte or rough, or the extruder clicks); the suite stores 90% of it. The comb takes a plate of its own.
+
+Tests, in the order to run them per filament: `temp_tower`, `max_flow`, `pressure_advance`, `flow`, `retraction`, `cooling`, `dimensions`. Printer-level: `head_alignment` (needs filament in at least two heads, ideally contrasting colours against head 1).
 
 `generate` writes the file into the U1 jobs folder and returns its name. Then **open it in the viewer with the open-u1-viewer skill**, as with any G-code. Never send it to the printer unless Yarden asks.
 
 ## Plates
 
-A plate holds up to four filament prints of one material, printed one object after another (each finished before the next starts), so heads swap only between objects. `--plan` checks the layout without writing a file. The planner uses Orca's U1 by-object rules: prints at least 72.5mm apart, and prints taller than the 26mm gantry rod keep a Y band to themselves (tallest last). Four of any one test fit for every material; on a plate of two or more, use the 60mm shrink frame (the CLI does this itself). One head can't print two different filaments on a plate; if a filament isn't in the head it's assigned to, the result says to load it first. Pass that on. Each print on a plate gets its own history entry, recorded as usual.
+A plate holds up to four filament prints of one material, printed one object after another (each finished before the next starts), so heads swap only between objects. `--plan` checks the layout without writing a file. The planner uses Orca's U1 by-object rules: prints at least 72.5mm apart, and prints taller than the 26mm gantry rod keep a Y band to themselves (tallest last). Four of any one test fit for every material, except the max-flow comb (one per plate); on a plate of two or more, use the 60mm shrink frame (the CLI does this itself). One head can't print two different filaments on a plate; if a filament isn't in the head it's assigned to, the result says to load it first. Pass that on. Each print on a plate gets its own history entry, recorded as usual.
 
 ## Recording results
 

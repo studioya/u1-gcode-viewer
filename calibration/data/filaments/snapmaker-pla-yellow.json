@@ -1,6 +1,15 @@
 {
   "id": "snapmaker-pla-yellow",
-  "values": {},
+  "values": {
+    "nozzle_temp": {
+      "value": 200.0,
+      "date": "2026-12-01T17:44:25",
+      "test": "temp_tower",
+      "print_id": "4dc3504eeb",
+      "head": 4,
+      "hood": "open"
+    }
+  },
   "created": "2026-12-01T10:03:37",
   "name": "Snapmaker PLA Yellow",
   "brand": "Snapmaker",

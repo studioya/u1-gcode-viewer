@@ -52,6 +52,11 @@ def temp_suggest(fil, ctx):
     return {"start": snap(hi), "end": snap(lo)}
 
 
+def temp_footprint(p):
+    from . import orca
+    return orca.tower_footprint(p["start"], p["end"])
+
+
 def temp_orca(p, ctx):
     """One trusted tower on ctx's head, through Snapmaker Orca."""
     from . import orca
@@ -255,8 +260,12 @@ def retract_gen(p, ctx):
 
 # ---------------------------------------------------------------- max volumetric flow
 def mvs_suggest(fil, ctx):
-    a, b, step = ctx["mat"]["ranges"]["mvs"]
-    return {"start": a, "end": b, "step": step, "band_height": 2}
+    a, b, _ = ctx["mat"]["ranges"]["mvs"]
+    c = ctx["known"].get("max_volumetric")
+    if c:  # calibrated before (the stored value is 90% of what printed clean): centre on what printed clean
+        clean = c / 0.9
+        a, b = max(2, round(clean - 8)), round(clean + 8)
+    return {"start": a, "end": b, "step": 1}
 
 
 def mvs_bands(p):
@@ -266,11 +275,42 @@ def mvs_bands(p):
 
 
 def mvs_options(p):
-    return [{"value": fl, "label": f"Band {i + 1}, {a:g}–{b:g}mm up: {fl:g}mm³/s"}
-            for i, (a, b, fl) in enumerate(mvs_bands(p))]
+    if "band_height" in p:  # a print of the first, retired box
+        return [{"value": fl, "label": f"Band {i + 1}, {a:g}–{b:g}mm up (old box): {fl:g}mm³/s"}
+                for i, (a, b, fl) in enumerate(mvs_bands(p))]
+    from . import orca
+    top = orca.mvs_height(p["start"], p["end"], p["step"])
+    out, h = [], 1
+    while h <= top + 1e-6:
+        fl = round(p["start"] + h * p["step"], 2)
+        out.append({"value": fl, "label": f"Clean up to {h}mm: {fl:g}mm³/s"})
+        h += 1
+    return out
 
 
-def mvs_gen(p, ctx):
+def mvs_footprint(p):
+    from . import orca
+    return orca.mvs_footprint(p["start"], p["end"], p["step"])
+
+
+def mvs_orca(p, ctx):
+    """OrcaSlicer's max flowrate comb on ctx's head, through Snapmaker Orca."""
+    from . import orca
+    if p["end"] <= p["start"]:
+        raise ValueError("The end flow must be higher than the start.")
+    fil = ctx["fil"]
+    slots = [ctx["slot_fils"][h] for h in range(4)] if ctx.get("slot_fils") else [None] * 4
+    job = f"Max volumetric flow {p['start']:g}-{p['end']:g}mm³/s, {fil['name']}, head {ctx['head']}"
+    try:
+        return orca.max_flow({"head": ctx["head"], "start": p["start"], "end": p["end"], "step": p["step"], "fil": fil,
+                              "center": ctx.get("center")}, slots, job)
+    except orca.OrcaError as e:
+        raise ValueError(str(e))
+
+
+def mvs_gen_retired(p, ctx):
+    """The first, self-made box (speed bands every 2mm). Retired for Orca's own comb; kept so old history
+    entries still describe what printed."""
     X0, Y0 = ctx.get("center", (CX, CY))
     fil, head = dict(ctx["fil"]), ctx["head"]
     bands = mvs_bands(p)
@@ -500,8 +540,9 @@ TESTS = [
                 {"key": "strongest", "label": "Strongest block when snapped with pliers", "type": "pick", "optional": True},
                 {"key": "pick", "label": "Temperature to use: usually the hottest block that still looks clean",
                  "type": "pick"}],
-     "sets": "nozzle_temp", "options": temp_options, "suggest": temp_suggest, "gen": temp_orca, "engine": "orca"},
-    {"id": "flow", "name": "Flow ratio", "scope": "filament", "order": 2,
+     "sets": "nozzle_temp", "options": temp_options, "suggest": temp_suggest, "gen": temp_orca, "engine": "orca",
+     "footprint": temp_footprint},
+    {"id": "flow", "name": "Flow ratio", "scope": "filament", "order": 4,
      "purpose": "Sets how much plastic comes out per mm, so tops close without ridges or gaps.",
      "params": [num("start", "First pad", "", 0.01), num("end", "Last pad", "", 0.01), num("step", "Step", "", 0.005)],
      "result": [{"key": "pick", "label": "Best pad", "type": "pick"}],
@@ -514,20 +555,22 @@ TESTS = [
      "result": [{"key": "pick", "label": "Best line", "type": "pick"},
                 num("u1_k", "U1's own K value, if you saw it on the screen or in Fluidd's console", "", 0.001)],
      "sets": "pressure_advance", "options": pa_options, "suggest": pa_suggest, "gen": pa_gen},
-    {"id": "retraction", "name": "Retraction", "scope": "filament", "order": 4,
+    {"id": "retraction", "name": "Retraction", "scope": "filament", "order": 5,
      "purpose": "Finds the shortest retraction that stops stringing. PETG needs this most.",
      "params": [num("start", "Bottom segment", "mm", 0.1), num("end", "Top segment", "mm", 0.1),
                 num("step", "Step", "mm", 0.1), num("speed", "Retraction speed", "mm/s", 5),
                 num("segment_height", "Segment height", "mm", 1)],
      "result": [{"key": "pick", "label": "Best segment", "type": "pick"}],
      "sets": "retraction_length", "options": retract_options, "suggest": retract_suggest, "gen": retract_gen},
-    {"id": "max_flow", "name": "Max volumetric flow", "scope": "filament", "order": 5,
-     "purpose": "Finds how fast the hot end can melt this filament, which caps print speed.",
-     "params": [num("start", "First band", "mm³/s", 1), num("end", "Last band", "mm³/s", 1),
-                num("step", "Step", "mm³/s", 0.5), num("band_height", "Band height", "mm", 0.5)],
-     "result": [{"key": "pick", "label": "Last good band", "type": "pick"}],
-     "sets": "max_volumetric", "options": mvs_options, "suggest": mvs_suggest, "gen": mvs_gen,
-     "apply_scale": 0.9},
+    {"id": "max_flow", "name": "Max volumetric flow", "scope": "filament", "order": 2,
+     "purpose": "OrcaSlicer's own max flowrate test: a 180x100mm comb printed as one wall in vase mode, faster "
+                "every layer. Where the wall first goes wrong, the hot end can't melt any more: that caps print speed.",
+     "params": [num("start", "Flow at the bottom", "mm³/s", 1), num("end", "Flow near the top", "mm³/s", 1),
+                num("step", "Flow added per 1mm of height", "mm³/s", 0.5)],
+     "result": [{"key": "pick", "label": "Highest height where the wall is still clean (measure with calipers)",
+                 "type": "pick"}],
+     "sets": "max_volumetric", "options": mvs_options, "suggest": mvs_suggest, "gen": mvs_orca, "engine": "orca",
+     "footprint": mvs_footprint, "apply_scale": 0.9},
     {"id": "cooling", "name": "Cooling and overhangs", "scope": "filament", "order": 6,
      "purpose": "Picks the part-fan speed. PLA wants a lot; ABS and ASA want very little or they split.",
      "params": [{"key": "fans", "label": "Fan per column", "unit": "%", "type": "list"},

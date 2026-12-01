@@ -111,7 +111,7 @@ def _filament_preset(fil):
     return f
 
 
-def _presets(workdir, slot_fils, extra_process=None):
+def _presets(workdir, slot_fils, extra_process=None, extra_filament=None):
     """Write machine, process and four filament presets; return the command-line arguments for them."""
     m = _flatten("machine", MACHINE)
     p = _flatten("process", PROCESS)
@@ -136,7 +136,7 @@ def _presets(workdir, slot_fils, extra_process=None):
     fpaths = []
     for i, fil in enumerate(slot_fils):
         fp = os.path.join(workdir, f"filament{i + 1}.json")
-        json.dump(_filament_preset(fil), open(fp, "w", encoding="utf-8"), indent=1)
+        json.dump(dict(_filament_preset(fil), **(extra_filament or {})), open(fp, "w", encoding="utf-8"), indent=1)
         fpaths.append(fp)
     return ["--load-settings", f"{paths['machine']};{paths['process']}", "--load-filaments", ";".join(fpaths)]
 
@@ -338,13 +338,99 @@ def _add_temperature_steps(text, objects):
             key = next((k for k in objects if name.startswith(k)), None)
             if key is None:
                 continue
-            start, tool = objects[key]
+            start, tool = objects[key][:2]
             t = start - math.floor(z / 10.001) * TOWER_STEP
             if last.get(key) != t:
                 out.append(f"M104 S{t} T{tool} ; temperature tower block {t}C")
                 last[key] = t
                 steps[key].append(t)
     return "\n".join(out), steps
+
+
+def _hull(pts):
+    pts = sorted(set(pts))
+    if len(pts) < 3:
+        return pts
+    cross = lambda o, a, b: (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for p in pts:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], p) <= 0:
+            lo.pop()
+        lo.append(p)
+    for p in reversed(pts):
+        while len(hi) >= 2 and cross(hi[-2], hi[-1], p) <= 0:
+            hi.pop()
+        hi.append(p)
+    return lo[:-1] + hi[:-1]  # counter-clockwise
+
+
+def _offset_loop(hull, d, arc_step=math.radians(20)):
+    """The convex outline grown by d: each edge pushed out, corners rounded."""
+    n, out = len(hull), []
+    for i in range(n):
+        p, a, b = hull[i], hull[i - 1], hull[(i + 1) % n]
+        n1 = math.atan2(-(p[0] - a[0]), p[1] - a[1])   # outward normal of the edge a->p (CCW polygon)
+        n2 = math.atan2(-(b[0] - p[0]), b[1] - p[1])   # outward normal of the edge p->b
+        if n2 < n1:
+            n2 += 2 * math.pi
+        steps = max(1, int((n2 - n1) / arc_step))
+        for k in range(steps + 1):
+            ang = n1 + (n2 - n1) * k / steps
+            out.append((p[0] + d * math.cos(ang), p[1] + d * math.sin(ang)))
+    return out
+
+
+def _add_brims(text, objects, width=0.5, layer=0.2, brim=5.0):
+    """Orca prints every object's brim at the start of a by-object plate, with the first head. Instead, print
+    each tower's own 5mm brim with its own head as that tower starts: loops around its first-layer outline,
+    inside the tower's object block (so cancelling a tower cancels its brim too)."""
+    lines = text.split("\n")
+    out, i = [], 0
+    area = (width - layer) * layer + math.pi * (layer / 2) ** 2   # Orca's extrusion cross-section
+    e_per_mm = {k: area / (math.pi * 0.875 ** 2) * v[2] for k, v in objects.items()}
+    done = set()
+    while i < len(lines):
+        ln = lines[i]
+        out.append(ln)
+        if ln.startswith("EXCLUDE_OBJECT_START NAME="):
+            name = ln.split("=", 1)[1]
+            key = next((k for k in objects if name.startswith(k)), None)
+            if key and key not in done:
+                done.add(key)
+                # the object's first layer: its outer-wall points, up to the end of its block
+                pts, j, kind = [], i + 1, None
+                start_xy, unretract_at = None, None
+                while j < len(lines) and not lines[j].startswith("EXCLUDE_OBJECT_END"):
+                    l2 = lines[j]
+                    if l2.startswith(";TYPE:"):
+                        kind = l2[6:]
+                    m = re.match(r"G1 X([-\d.]+) Y([-\d.]+)(.*)", l2)
+                    if m:
+                        if start_xy is None:
+                            start_xy = (float(m.group(1)), float(m.group(2)))
+                        if kind == "Outer wall" and " E" in m.group(3):
+                            pts.append((float(m.group(1)), float(m.group(2))))
+                    if unretract_at is None and re.match(r"G1 E[\d.]+ F", l2):
+                        unretract_at = j
+                    j += 1
+                hull = _hull(pts)
+                if len(hull) >= 3 and unretract_at is not None and start_xy:
+                    loops = [_offset_loop(hull, width * (k + 1)) for k in range(int(round(brim / width)))]
+                    g = [";TYPE:Brim", f";WIDTH:{width}"]
+                    for lp in loops:
+                        g.append(f"G1 X{lp[0][0]:.3f} Y{lp[0][1]:.3f} F6000")
+                        for a, b in zip(lp, lp[1:] + lp[:1]):
+                            seg = math.hypot(b[0] - a[0], b[1] - a[1])
+                            g.append(f"G1 X{b[0]:.3f} Y{b[1]:.3f} E{seg * e_per_mm[key]:.5f} F3000")
+                    g += ["G1 E-.8 F1800", f"G1 X{start_xy[0]:.3f} Y{start_xy[1]:.3f} F30000", "G1 E.8 F1800",
+                          f";TYPE:Outer wall"]
+                    # copy through to Orca's un-retract, then the brim, then the rest
+                    out += lines[i + 1: unretract_at + 1]
+                    out += [f"; brim for {key}, printed by its own head"] + g
+                    i = unretract_at + 1
+                    continue
+        i += 1
+    return "\n".join(out), done
 
 
 def _with_notes(text, job, notes):
@@ -407,11 +493,12 @@ def temperature_towers(towers, slot_fils, job):
             temps = cut_tower(tw["start"], tw["end"], path, tw.get("center"))
             stls.append(path)
             ids.append(tw["head"])
-            objects[name] = (temps[0], tw["head"] - 1)
+            objects[name] = (temps[0], tw["head"] - 1, float(tw["fil"]["flow_ratio"]))
             max_z = max(max_z, len(temps) * BLOCK)
             notes.append(f"Head {tw['head']}, {tw['fil']['name']}: blocks embossed {temps[0]} (bottom) to {temps[-1]} (top), "
                          f"{TOWER_STEP}C apart.")
-        extra = {"print_sequence": "by object"} if len(towers) > 1 else {}
+        # On a plate Orca would print every brim first with head 1; each tower gets its own brim below instead.
+        extra = {"print_sequence": "by object", "brim_type": "no_brim"} if len(towers) > 1 else {}
         placed = all(tw.get("center") for tw in towers)
         text = _slice(work, _presets(work, slots, extra), stls, ids, arrange=not placed)
         missing = [n for n in objects if f"NAME={n}.stl" not in text]
@@ -419,7 +506,12 @@ def temperature_towers(towers, slot_fils, job):
             raise OrcaError("Snapmaker Orca left " + ", ".join(missing) + " off the plate (its clearance rules); "
                             "the file wasn't saved.")
         text, steps = _add_temperature_steps(text, objects)
-        for name, (start, _) in objects.items():
+        if len(towers) > 1:
+            text, brimmed = _add_brims(text, objects)
+            if set(brimmed) != set(objects):
+                raise OrcaError("Couldn't add a brim to " + ", ".join(sorted(set(objects) - set(brimmed)))
+                                + "; the file wasn't saved.")
+        for name, (start, *_rest) in objects.items():
             if len(steps[name]) < 2:
                 raise OrcaError(f"The temperature steps didn't land in {name}; the file wasn't saved.")
         notes += ["OrcaSlicer's own temperature tower, sliced by Snapmaker Orca with its Calibration settings.",
@@ -430,5 +522,138 @@ def temperature_towers(towers, slot_fils, job):
         text = _with_notes(text, job, notes)
         heads = {tw["head"]: tw["fil"] for tw in towers}
         return OrcaPrint(text, notes, heads, _bbox(text), max_z)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- max volumetric flow
+# Orca's Calibration > Max flowrate (Plater::calib_max_vol_speed), from the command line. Its model,
+# resources/calib/volumetric_speed/SpeedTestStructure.step, is a STEP file the command line can't read, so
+# the comb is rebuilt here from that file's own outline: three 20mm fingers 20mm apart, joined by a spine,
+# with 10mm round ends and 20mm round corners; 180x100mm, straight walls. Nothing else on it changes the print
+# (the ticks every 2mm are face splits, not geometry).
+MVS_LINE = 0.4 * 1.75    # Orca: line width = nozzle x 1.75
+MVS_LAYER = 0.4 * 0.8    # layer height = nozzle x 0.8
+MVS_BRIM = 5.0
+# (centre, radius, from angle, to angle, +1 convex / -1 concave), counter-clockwise; straight walls join them
+COMB_ARCS = [((190, 70), 10, -90, 90, 1), ((50, 90), 10, -90, -270, -1), ((190, 110), 10, -90, 90, 1),
+             ((50, 130), 10, -90, -270, -1), ((190, 150), 10, -90, 90, 1), ((40, 140), 20, 90, 180, 1),
+             ((40, 80), 20, 180, 270, 1)]
+COMB_MID = (110.0, 110.0)
+COMB_SIZE = (180.0, 100.0)
+
+
+def comb_outline(d=0.0, center=(0.0, 0.0), step_deg=5):
+    """The comb's outline grown by d (mm), counter-clockwise, centred on `center`."""
+    pts = []
+    for (cx, cy), r, a0, a1, sense in COMB_ARCS:
+        rr = r + d * sense
+        n = max(2, int(abs(a1 - a0) / step_deg))
+        for k in range(n + 1):
+            a = math.radians(a0 + (a1 - a0) * k / n)
+            pts.append((cx - COMB_MID[0] + center[0] + rr * math.cos(a), cy - COMB_MID[1] + center[1] + rr * math.sin(a)))
+    return pts
+
+
+def mvs_height(start, end, step):
+    """How tall Orca cuts the model: (end - start + 1) / step mm, where step is mm³/s per mm of height."""
+    return (end - start + 1) / step
+
+
+def mvs_footprint(start, end, step):
+    w, d = COMB_SIZE
+    return (-w / 2 - MVS_BRIM, -d / 2 - MVS_BRIM, w / 2 + MVS_BRIM, d / 2 + MVS_BRIM), mvs_height(start, end, step)
+
+
+def mvs_mm3_per_mm(flow_ratio):
+    """Orca's Flow(width, height).mm3_per_mm() for the test's lines, times the filament's flow ratio."""
+    w, h = MVS_LINE, MVS_LAYER
+    return ((w - h) * h + math.pi * (h / 2) ** 2) * flow_ratio
+
+
+def write_comb(out_path, height, center=(0.0, 0.0)):
+    poly = comb_outline(0.0, center)
+    tris = []
+    n = len(poly)
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        a0, b0, a1, b1 = (a[0], a[1], 0.0), (b[0], b[1], 0.0), (a[0], a[1], height), (b[0], b[1], height)
+        tris += [(a0, b0, b1), (a0, b1, a1)]
+    for a, b, c in _ear_clip(poly):
+        tris.append(((a[0], a[1], height), (b[0], b[1], height), (c[0], c[1], height)))
+        tris.append(((a[0], a[1], 0.0), (c[0], c[1], 0.0), (b[0], b[1], 0.0)))
+    _write_stl(out_path, tris)
+
+
+def _set_flow_speeds(text, objects, first_layer):
+    """objects: {stl base name: (start, step, mm³ per mm)}. Orca's GCode.cpp for Calib_Vol_speed_Tower sets the
+    outer-wall speed on every layer to round((start + print_z * step) / mm³ per mm) mm/s; the first layer keeps
+    its own slow speed. Here every extruding move of the object's later layers gets that speed."""
+    out, z, cur = [], 0.0, None
+    steps = {k: [] for k in objects}
+    move = re.compile(r"^G1 (?=[^;]*[XY])(?=[^;]*E\.?\d)([^;]*?)(?: F[\d.]+)?(\s*;.*)?$")
+    for ln in text.split("\n"):
+        if ln.startswith(";Z:"):
+            try:
+                z = float(ln[3:])
+            except ValueError:
+                pass
+        elif ln.startswith("EXCLUDE_OBJECT_START NAME="):
+            name = ln.split("=", 1)[1]
+            cur = next((k for k in objects if name.startswith(k)), None)
+        elif ln.startswith("EXCLUDE_OBJECT_END"):
+            cur = None
+        elif cur and z > first_layer + 1e-6:
+            m = move.match(ln)
+            if m and " E-" not in ln:
+                start, step, mm3 = objects[cur]
+                speed = round((start + z * step) / mm3)
+                ln = f"G1 {m.group(1).strip()} F{speed * 60}" + (m.group(2) or "")
+                if not steps[cur] or steps[cur][-1][0] != z:
+                    steps[cur].append((z, round(speed * mm3, 2)))
+        out.append(ln)
+    return "\n".join(out), steps
+
+
+def max_flow(spec, slot_fils, job):
+    """spec: {"head", "start", "end", "step", "fil", "center" (optional)}: one comb, one head."""
+    if not available():
+        raise OrcaError(f"Snapmaker Orca wasn't found at {ORCA_DIR}. Install it, or set U1CAL_ORCA to its folder.")
+    work = tempfile.mkdtemp(prefix="u1cal_orca_")
+    try:
+        filler = next(f for f in slot_fils if f)
+        slots = [slot_fils[h] or filler for h in range(4)]
+        fil = spec["fil"]
+        slots[spec["head"] - 1] = fil
+        height = mvs_height(spec["start"], spec["end"], spec["step"])
+        name = f"maxflow_h{spec['head']}"
+        path = os.path.join(work, name + ".stl")
+        center = spec.get("center") or (135.0, 135.0)
+        write_comb(path, height, center)
+        mm3 = mvs_mm3_per_mm(float(fil["flow_ratio"]))
+        # What Plater::calib_max_vol_speed sets
+        extra = {"wall_loops": "1", "alternate_extra_wall": "0", "top_shell_layers": "0", "bottom_shell_layers": "0",
+                 "sparse_infill_density": "0%", "outer_wall_line_width": f"{MVS_LINE:g}",
+                 "layer_height": f"{MVS_LAYER:g}", "brim_type": "outer_and_inner", "brim_width": f"{MVS_BRIM:g}",
+                 "brim_object_gap": "0", "precise_z_height": "0", "spiral_mode": "1",
+                 "spiral_starting_flow_ratio": "1", "max_volumetric_extrusion_rate_slope": "0",
+                 "enable_wrapping_detection": "0"}
+        extra_fil = {"filament_max_volumetric_speed": ["200"], "slow_down_layer_time": ["0"]}
+        text = _slice(work, _presets(work, slots, extra, extra_fil), [path], [spec["head"]], arrange=False)
+        if f"NAME={name}.stl" not in text:
+            raise OrcaError("Snapmaker Orca left the comb off the plate; the file wasn't saved.")
+        first = float(re.search(r"^;Z:([\d.]+)", text, re.M).group(1))
+        text, steps = _set_flow_speeds(text, {name: (spec["start"], spec["step"], mm3)}, first)
+        if len(steps[name]) < 5:
+            raise OrcaError("The flow steps didn't land in the comb; the file wasn't saved.")
+        lo, hi = steps[name][0][1], steps[name][-1][1]
+        notes = [f"Head {spec['head']}, {fil['name']}: flow climbs from {lo:g} to {hi:g}mm³/s, {spec['step']:g}mm³/s "
+                 f"for every 1mm of height ({height:g}mm tall), at {int(fil['nozzle_temp'])}C.",
+                 "OrcaSlicer's own max flowrate test: its comb, printed as one 0.7mm wall in vase mode, 0.32mm layers.",
+                 f"Flow at a height h (mm) is {spec['start']:g} + h x {spec['step']:g} mm³/s. Find where the wall first "
+                 "goes wrong (thin, gappy, matte or rough, or the extruder clicks), measure that height with calipers "
+                 "from the plate, and pick the height just below it."]
+        text = _with_notes(text, job, notes)
+        return OrcaPrint(text, notes, {spec["head"]: fil}, _bbox(text), height)
     finally:
         shutil.rmtree(work, ignore_errors=True)

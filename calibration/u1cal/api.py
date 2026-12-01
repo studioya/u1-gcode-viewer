@@ -219,9 +219,8 @@ def _plate_items(jobs):
         if t["scope"] != "filament":
             raise ApiError(f"{t['name']} prints with every head at once, so it can't share a plate.")
         if t.get("engine") == "orca":
-            from . import orca
             b = _build(j["test"], j.get("filament"), j.get("head"), j.get("params"), draw=False)
-            rel, height = orca.tower_footprint(b[3]["start"], b[3]["end"])
+            rel, height = t["footprint"](b[3])
         else:
             b = _build(j["test"], j.get("filament"), j.get("head"), j.get("params"))
             g = b[5]
@@ -230,9 +229,11 @@ def _plate_items(jobs):
         items.append({"rel": rel, "height": height, "name": f"{t['name']}, {b[1]['name']}, head {b[2]}"})
         built.append(b)
     engines = {b[0].get("engine", "u1cal") for b in built}
-    if len(engines) > 1:
-        raise ApiError("Temperature towers are sliced by Snapmaker Orca, so for now they share a plate only with "
-                       "other temperature towers.")
+    if len(built) > 1 and any(b[0]["id"] == "max_flow" for b in built):
+        raise ApiError("Max flow's comb is 180x100mm, so it takes a plate of its own.")
+    if len(engines) > 1 or ("orca" in engines and len({b[0]["id"] for b in built}) > 1):
+        raise ApiError("The Orca-sliced tests (temperature tower, max flow) share a plate only with more of the "
+                       "same test for now.")
     mats = {b[1]["material"].upper() for b in built}
     if not any(mats <= g for g in PLATE_GROUPS):
         raise ApiError(", ".join(sorted(mats)) + " can't share a plate: they want different bed temperatures or "
@@ -312,6 +313,11 @@ def generate_plate(jobs):
 def _generate_orca_plate(jobs, r):
     """Several trusted temperature towers, placed by the planner and sliced by Snapmaker Orca object by object."""
     from . import orca
+    if len(jobs) == 1 and jobs[0]["test"] != "temp_tower":  # e.g. one max-flow comb: the whole plate is that print
+        j = jobs[0]
+        res = generate(j["test"], j.get("filament"), j.get("head"), j.get("params"))
+        e = res["entry"]
+        return {"file": res["file"], "entries": [e], "plan": r, "swaps": e["swaps"], "layers": e["layers"]}
     built = []
     for i in r["order"]:
         j = jobs[i]

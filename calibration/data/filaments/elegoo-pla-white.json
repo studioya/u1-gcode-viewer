@@ -1,6 +1,15 @@
 {
   "id": "elegoo-pla-white",
-  "values": {},
+  "values": {
+    "nozzle_temp": {
+      "value": 200.0,
+      "date": "2026-12-01T17:44:26",
+      "test": "temp_tower",
+      "print_id": "7ff2af1e80",
+      "head": 2,
+      "hood": "open"
+    }
+  },
   "created": "2026-12-01T10:03:37",
   "name": "Elegoo PLA White",
   "brand": "Elegoo",
