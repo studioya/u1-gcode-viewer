@@ -21,6 +21,8 @@
   --accent: #865814;
   --accent-ink: #ffffff;
   --stage: #1b1d20;
+  /* 3D scene colours, read once when the view starts */
+  --gl-clear: #1b1d20; --gl-plate: #3a3227; --gl-grid: #5c5040; --gl-edge: #3a3d42; --gl-front: #a47b3a; --gl-dock: #9aa0a8; --gl-nozzle: #ffe9b0;
   --stage-ink: #dcd8cf;
   --stage-muted: #8f8a80;
   --ok: #2d7a4c;
@@ -56,6 +58,7 @@ button, select, input { font: inherit; color: inherit; }
 .brand .sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel); padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 500; white-space: nowrap; }
 .btn:hover { border-color: var(--muted); }
+a.btn { text-decoration: none; color: inherit; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .btn.primary:hover { filter: brightness(1.07); }
 .btn.small { padding: 4px 9px; font-size: 13px; }
@@ -209,6 +212,10 @@ dialog.send .filebox { font: 12.5px var(--f-mono); color: var(--muted); overflow
 }
 @media (prefers-reduced-motion: reduce) { .prog i { transition: none; } }
 </style>
+<link rel="stylesheet" data-skin href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" data-skin href="skin.css">
+<script>/* ?skin=off shows the page without Yarden's skin, for comparison */
+if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-skin]').forEach(l => l.remove());</script>
 </head>
 <body>
 <div class="app">
@@ -221,6 +228,7 @@ dialog.send .filebox { font: 12.5px var(--f-mono); color: var(--muted); overflow
       </div>
     </div>
     <div class="railbtns">
+      <a class="btn" id="calLink" href="calibration" hidden>Calibration</a>
       <button class="btn" id="sampleBtn" type="button">Load example</button>
       <button class="btn" id="sendBtn" type="button" disabled title="Open your own G-code file to send it">Send to printer</button>
       <label class="btn primary" for="fileInput">Open G-code</label>
@@ -908,9 +916,10 @@ let needsRender = true;
 const glOk = (() => { try { const c = document.createElement('canvas'); return !!c.getContext('webgl2'); } catch (e) { return false; } })();
 
 function initGL() {
+  const glc = (n, d) => { const v = getComputedStyle(document.documentElement).getPropertyValue(n).trim(); try { return new THREE.Color(v || d); } catch (e) { return new THREE.Color(d); } };
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-  renderer.setClearColor(0x1b1d20, 1);
+  renderer.setClearColor(glc('--gl-clear', '#1b1d20'), 1);
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(35, 1, 0.5, 5000);
   camera.up.set(0, 0, 1);
@@ -919,31 +928,31 @@ function initGL() {
   controls.addEventListener('change', () => { needsRender = true; });
   // build plate
   const [x0, y0, x1, y1] = U1.bed;
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, 2), new THREE.MeshBasicMaterial({ color: 0x3a3227 }));
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, 2), new THREE.MeshBasicMaterial({ color: glc('--gl-plate', '#3a3227') }));
   plate.position.set((x0 + x1) / 2, (y0 + y1) / 2, -1.02); scene.add(plate);
   const gp = [];
   for (let x = 10; x < 271; x += 10) gp.push(x, y0, 0, x, y1, 0);
   for (let y = 10; y < 271; y += 10) gp.push(x0, y, 0, x1, y, 0);
-  const grid = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(gp, 3)), new THREE.LineBasicMaterial({ color: 0x5c5040 }));
+  const grid = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(gp, 3)), new THREE.LineBasicMaterial({ color: glc('--gl-grid', '#5c5040') }));
   grid.position.z = 0.02; scene.add(grid);
-  const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(x1 - x0, y1 - y0, U1.height)), new THREE.LineBasicMaterial({ color: 0x3a3d42 }));
+  const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(x1 - x0, y1 - y0, U1.height)), new THREE.LineBasicMaterial({ color: glc('--gl-edge', '#3a3d42') }));
   edge.position.set((x0 + x1) / 2, (y0 + y1) / 2, U1.height / 2); scene.add(edge);
   // front marker: a short bar along the front edge
-  const fm = new THREE.Mesh(new THREE.BoxGeometry(60, 3, 0.6), new THREE.MeshBasicMaterial({ color: 0xa47b3a }));
+  const fm = new THREE.Mesh(new THREE.BoxGeometry(60, 3, 0.6), new THREE.MeshBasicMaterial({ color: glc('--gl-front', '#a47b3a') }));
   fm.position.set(135.5, y0 - 4, -0.3); scene.add(fm);
   // docks (they sit in the nozzle plane, so they move with the current layer)
   dockGroup = new THREE.Group();
   for (let i = 0; i < 4; i++) {
     const g = new THREE.Group();
-    const box = new THREE.Mesh(new THREE.BoxGeometry(44, 30, 36), new THREE.MeshBasicMaterial({ color: 0x9aa0a8, transparent: true, opacity: 0.14, depthWrite: false }));
+    const box = new THREE.Mesh(new THREE.BoxGeometry(44, 30, 36), new THREE.MeshBasicMaterial({ color: glc('--gl-dock', '#9aa0a8'), transparent: true, opacity: 0.14, depthWrite: false }));
     box.position.set(0, 0, 18);
-    const ed = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(44, 30, 36)), new THREE.LineBasicMaterial({ color: 0x9aa0a8, transparent: true, opacity: 0.55 }));
+    const ed = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(44, 30, 36)), new THREE.LineBasicMaterial({ color: glc('--gl-dock', '#9aa0a8'), transparent: true, opacity: 0.55 }));
     ed.position.copy(box.position);
     g.add(box); g.add(ed); g.position.set(U1.docksX[i], U1.dockY, 0); g.userData.box = box; g.userData.edge = ed;
     dockGroup.add(g);
   }
   scene.add(dockGroup);
-  nozzle = new THREE.Mesh(new THREE.ConeGeometry(2.2, 6, 20), new THREE.MeshBasicMaterial({ color: 0xffe9b0 }));
+  nozzle = new THREE.Mesh(new THREE.ConeGeometry(2.2, 6, 20), new THREE.MeshBasicMaterial({ color: glc('--gl-nozzle', '#ffe9b0') }));
   nozzle.rotation.x = -Math.PI / 2; nozzle.visible = false; scene.add(nozzle);
   ptMat = (size) => new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, transparent: true, depthTest: true,
@@ -1810,6 +1819,8 @@ function makeSample() {
 }
 
 // ---------- boot ----------
+// The calibration page is served by the launcher only, so only offer it there.
+if (location.protocol.startsWith('http')) $('calLink').hidden = false;
 if (!glOk || typeof THREE === 'undefined') {
   showLoading(true, typeof THREE === 'undefined' ? 'The 3D library didn\'t load. Check your connection and reload.' : 'This browser can\'t show the 3D view (WebGL 2 is off).');
 } else {
@@ -1827,6 +1838,52 @@ if (!glOk || typeof THREE === 'undefined') {
     load(makeSample(), 'example-two-colour-vase.gcode', true);
   }
 }
+})();
+</script>
+<script>
+/* No orphans (from the yarden-design skill, adapted to pages that redraw themselves). Text: the last two
+   words of every text block are joined with a no-break space, backing up text-wrap: pretty. Tags: if a
+   tag list ends with one tag alone on its row, the nearest tag that fixes it moves to the end. Runs again
+   whenever the page changes, outside the 3D view, the code listing and form controls. */
+(() => {
+  const root = document.querySelector('.app');
+  if (!root) return;
+  const W = /[\p{L}\p{N}]{2,}/u; // a word has two letters or digits in a row, so units (°C) and versions (2.3.1) ride with the word before
+  const skip = 'svg,script,style,.sk-tag,.sk-tape,button,select,option,input,textarea,.stage,.code,.hud,.legend,canvas,.file,.mono,td.mono';
+  function glue(el) {
+    const nodes = [], tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let n; while ((n = tw.nextNode())) if (!n.parentElement.closest(skip)) nodes.push(n);
+    const map = []; let s = '';
+    nodes.forEach((nd) => { for (let i = 0; i < nd.textContent.length; i++) { map.push([nd, i]); s += nd.textContent[i]; } });
+    const toks = []; const re = /\S+/g; let m; while ((m = re.exec(s))) toks.push([m.index, m.index + m[0].length, m[0]]);
+    let words = 0, k = -1;
+    for (let i = toks.length - 1; i >= 0; i--) if (W.test(toks[i][2]) && ++words === 2) { k = i; break; }
+    if (k < 0) return;
+    const fix = new Map();
+    for (let c = toks[k][1]; c < s.length; c++) if (s[c] === ' ') { const [nd, i] = map[c]; (fix.get(nd) || fix.set(nd, []).get(nd)).push(i); }
+    fix.forEach((idx, nd) => { const a = nd.textContent.split(''); idx.forEach((i) => { a[i] = ' '; }); nd.textContent = a.join(''); });
+  }
+  const blocks = () => [...root.querySelectorAll('*')].filter((e) => !e.closest(skip)
+    && [...e.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim())
+    && getComputedStyle(e).display !== 'inline');
+  function tagRows(g) {
+    const kids = [...g.children];
+    const lastRow = () => { const t = [...g.children].map((c) => Math.round(c.getBoundingClientRect().top)), mx = Math.max(...t); return [new Set(t).size, t.filter((x) => x === mx).length]; };
+    const [rows, last] = lastRow();
+    if (rows < 2 || last > 1) return;
+    for (let i = kids.length - 2; i >= 0; i--) { g.appendChild(kids[i]); if (lastRow()[1] > 1) return; kids.forEach((c) => g.appendChild(c)); }
+  }
+  const tags = () => new Set([...root.querySelectorAll('.pill, .sk-tag')].map((t) => t.parentElement)).forEach(tagRows);
+  const opts = { childList: true, subtree: true, characterData: true };
+  let tm;
+  const run = () => { obs.disconnect(); try { blocks().forEach(glue); tags(); } finally { obs.observe(root, opts); } };
+  const obs = new MutationObserver((list) => {
+    if (list.every((r) => (r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest(skip))) return;
+    clearTimeout(tm); tm = setTimeout(run, 150);
+  });
+  run();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(run);
+  let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(tags, 120); });
 })();
 </script>
 </body>

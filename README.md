@@ -89,6 +89,39 @@ Why `localhost` works: the U1's stock `moonraker.conf` lists `*://localhost:*`, 
 - three.js is pinned with integrity hashes, so the browser refuses a modified copy from the CDN.
 - The U1's stock settings let any device on your network control the printer without a login (`trusted_clients`), and allow any page served from `localhost` to call it. Keep the printer on a network only trusted devices use, never forward its ports to the internet, and decline local-network access requests from websites you don't trust.
 
+## Calibration suite
+
+**Calibration** (top right in the viewer, or `http://localhost:8765/calibration`) generates calibration prints for each filament and head, and keeps a record of what they showed. It only works through the launcher, which reads and saves the data.
+
+- **Filaments**: what's in each head (drag a filament onto another head to swap them, onto Other filaments to unload it, or press Alt+↑/↓ on a head), the values each filament prints with (calibrated, or the material's default), and its calibration in order: temperature tower, flow ratio, pressure advance, retraction, max volumetric flow, cooling, and a shrink and skew frame. **Set up a print** suggests a range, and **Generate G-code** saves the file to `U1 jobs` and links to it in the viewer. Once it's printed, **Record what it showed** sets the value.
+- **Printer**: a head alignment print (verniers that read each head's X and Y offset from head 1 to 0.1mm), and a log for the U1's own calibrations (input shaper, head offsets, bed levelling, PID).
+- **Plates**: up to four calibration prints of one material on one plate, printed one object after another, so the heads swap only between objects. **Check the layout** places them and draws a top view; **Generate plate** writes one file, and each print's result is recorded on the Filaments tab as usual.
+- **History**: every print and result.
+
+### Plates and clearance
+
+Printing object by object means the head and the gantry pass prints that are already finished. The planner follows Snapmaker Orca's by-object rules for the U1:
+
+- **Clearance radius, 72.5mm.** Prints are kept at least that far apart.
+- **Gantry rod, 26mm.** The rod sits 27.05mm above the nozzle tip (Snapmaker's CAD), less a 1mm margin. A print taller than that keeps a band of Y, 41.2mm either side of later prints, to itself. The tallest prints go last.
+- **Between objects** the head lifts 3mm above the tallest finished print before it moves or swaps. The next object's head starts heating about 150s before the swap, and a head that's done is switched off.
+
+With these rules, four of any one test fit on a plate for each material (PLA, PETG, ABS and ASA): temperature towers, flow pads, pressure advance lines, retraction towers, max-flow boxes, cooling columns, and 60mm shrink frames (a 100mm frame fits one per plate). Mixed plates work too, for example flow, pressure advance, retraction and max flow together. Prints that sit in the head's path when a later print starts are refused, with the reason.
+
+If you measure how far the lowest part of the head sits above the nozzle tip, and store it as the printer value `head_clearance` (mm), prints lower than that are exempt from the radius rule, so flat prints can sit closer. Until then the planner keeps the full distance.
+
+A filament is its brand, material and colour: picking its colour (from a palette of common filament colours, or any other) makes its id, such as `snapmaker-pla-red`, so two colours of one brand and material are calibrated separately. Changing the colour renames the filament, and its history follows it.
+
+Every result asks whether the hood was open or closed, so results can be compared later. Ranges narrow as results come in: a filament's next print centres on its own value, and a new spool starts from other spools of the same material.
+
+The prints are drawn directly in Python (`calibration/u1cal`), with the same start and end sequence as Snapmaker Orca's U1 profile, so no slicer is needed. The data is plain JSON in `calibration/data`. `history.jsonl` is append-only, and no value changes without a line there saying why. `python -m u1cal` (run in `calibration/`) does the same from the command line, plates included (`python -m u1cal plate flow:<filament> pressure_advance:<filament> --plan`); that's what Claude uses.
+
+To test a changed copy beside the one running in the background, run `python launcher\u1_viewer.pyw --serve --port 8779`. Set `U1CAL_DATA` and `U1_JOBS_DIR` to keep its data and files apart from the real ones.
+
+## Look
+
+Both pages wear Yarden's skin (`skin.css`), modelled on his job flyer (job.yardenamir.com): EB Garamond at full size on a white, grained page, IBM Plex Mono only for small metadata and readouts, tape labels for sections, rows separated by hand-ruled lines instead of boxes, and the flyer's machine panel (ruler ticks, registration corners) for the controls: the layer scrubber, the set-up and result forms, and the send dialog. Status is a red LED for a problem and a warning-label yellow for a warning. Because these are tools, comfort comes first: tool-sized type, lining figures for numbers, straight hairlines in tables, a steady (not blinking) status dot, and light outlines on repeated forms. Its charcoal theme follows the system's dark setting. The skin changes only surfaces; add `?skin=off` to either address to see the pages without it.
+
 ## What it checks
 
 Every check links to the source it comes from.
@@ -140,3 +173,5 @@ Not affiliated with or endorsed by Snapmaker.
 ## Claude skill
 
 `skill/open-u1-viewer` is the Claude skill that opens this viewer from a chat: it saves a G-code file into `Documents\U1 jobs` and opens `http://localhost:8765/?file=<name>` in the Claude desktop app's browser pane. To install or update it, upload `skill/open-u1-viewer.zip` in Claude under Settings, Capabilities, Skills.
+
+`skill/u1-calibration` runs the calibration suite from a chat: it generates calibration prints, records results (always asking whether the hood was open or closed), and uses the calibrated values when making other G-code. Install `skill/u1-calibration.zip` the same way.

@@ -12,6 +12,9 @@ this computer only, which the U1's stock Moonraker accepts for uploads.
 G-code files in Documents/U1 jobs are served at /jobs/<name>, so
 http://localhost:8765/?file=<name> opens that file in the viewer.
 
+/calibration is the calibration suite (calibration.html), and /api/cal/... reads and writes its
+data in calibration/data through calibration/u1cal. Only pages served here can call it.
+
 /relay/... forwards the viewer's printer requests to Moonraker, so the page never has to
 reach the printer itself. Browsers that block pages from the local network (like the
 browser pane a Claude chat session drives) can still send prints this way.
@@ -41,7 +44,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)       # the repo folder, where index.html lives
 ICON = os.path.join(HERE, "u1.ico")
 # Only these files are served; everything else (.git, .claude, the launcher) is a 404.
-ALLOWED = {"/": "index.html", "/index.html": "index.html", "/favicon.ico": os.path.join("launcher", "u1.ico")}
+ALLOWED = {"/": "index.html", "/index.html": "index.html", "/favicon.ico": os.path.join("launcher", "u1.ico"),
+           "/calibration": "calibration.html", "/calibration.html": "calibration.html", "/skin.css": "skin.css"}
 MARKER = b"<title>U1 G-code Viewer</title>"
 # G-code files dropped here can be opened with ?file=<name>. Only plain names with a G-code
 # extension are served, from this folder only (no subfolders, no "..").
@@ -65,12 +69,21 @@ def documents_dirs():
 
 # Files are looked up in every candidate folder; the first is where --install creates it.
 JOBS_DIRS = [os.path.join(d, "U1 jobs") for d in documents_dirs()]
+if os.environ.get("U1_JOBS_DIR"):  # for testing: keep test files out of the real folder
+    JOBS_DIRS.insert(0, os.environ["U1_JOBS_DIR"])
 JOBS = JOBS_DIRS[0]
 JOB_NAME = re.compile(r"^[^/\\:*?\"<>|]+\.(gcode|gco|g)$", re.IGNORECASE)
 
 
 # The printer relay forwards only the requests the viewer makes, only to addresses on the
 # local network (never the internet or this computer).
+# The calibration suite's code and data live in calibration/ next to the viewer.
+sys.path.insert(0, os.path.join(ROOT, "calibration"))
+try:
+    from u1cal import api as cal_api
+except Exception as e:  # the viewer still works without it
+    cal_api, CAL_IMPORT_ERROR = None, e
+
 RELAY_ROUTES = {("GET", "/server/info"), ("GET", "/printer/objects/query"), ("POST", "/server/files/upload")}
 RELAY_TIMEOUT = {"GET": 5, "POST": 120}  # seconds per network step; the viewer gives up on GETs after 6
 
@@ -132,16 +145,56 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         return f
 
-    # ----- printer relay -----
+    # ----- printer relay and calibration API -----
     def do_GET(self):
         if self.path.startswith("/relay/"):
             return self.relay("GET")
+        if self.path.startswith("/api/cal/"):
+            return self.calibration("GET")
         return super().do_GET()
 
     def do_POST(self):
         if self.path.startswith("/relay/"):
             return self.relay("POST")
+        if self.path.startswith("/api/cal/"):
+            return self.calibration("POST")
         self.send_error(405)
+
+    def from_this_page(self, header):
+        """Only pages served here may call the relay or the calibration API: a custom header makes browsers
+        refuse it to other sites (they'd need a CORS preflight, which is never granted), and the Host and
+        Origin checks stop DNS-rebinding pages."""
+        port = self.server.server_address[1]
+        local = {f"localhost:{port}", f"127.0.0.1:{port}"}
+        origin = self.headers.get("Origin")
+        return (self.headers.get(header) == "1" and self.headers.get("Host") in local
+                and (origin is None or urllib.parse.urlsplit(origin).netloc in local))
+
+    def calibration(self, method):
+        global last_request
+        last_request = time.monotonic()
+        if not self.from_this_page("X-U1-Cal"):
+            return self.relay_error(403, "Only the calibration page on this computer can use this.")
+        if cal_api is None:
+            return self.relay_error(500, f"The calibration suite didn't load: {CAL_IMPORT_ERROR}")
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 1_000_000:
+                return self.relay_error(413, "Too big.")
+            body = json.loads(self.rfile.read(length) or b"{}") if method == "POST" else {}
+            cal_api.set_jobs_dir(next((d for d in JOBS_DIRS if os.path.isdir(d)), JOBS))
+            out = cal_api.handle(method, self.path.split("?", 1)[0], body)
+            status = 200
+        except cal_api.ApiError as e:
+            out, status = {"error": {"message": str(e)}}, 400
+        except Exception as e:
+            out, status = {"error": {"message": f"Something went wrong: {e!r}"}}, 500
+        data = json.dumps(out, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def relay_error(self, status, text):
         body = ('{"error":{"message":' + json.dumps(text) + '}}').encode()
@@ -155,14 +208,7 @@ class Handler(SimpleHTTPRequestHandler):
         """Forward a Moonraker request to the printer, so the page only ever talks to localhost."""
         global last_request
         last_request = time.monotonic()
-        # Only the viewer itself may use this: a custom header makes browsers refuse it to other
-        # sites (they'd need a CORS preflight, which is never granted), and the Host and Origin
-        # checks stop DNS-rebinding pages.
-        port = self.server.server_address[1]
-        local = {f"localhost:{port}", f"127.0.0.1:{port}"}
-        origin = self.headers.get("Origin")
-        if (self.headers.get("X-U1-Relay") != "1" or self.headers.get("Host") not in local
-                or (origin is not None and urllib.parse.urlsplit(origin).netloc not in local)):
+        if not self.from_this_page("X-U1-Relay"):
             return self.relay_error(403, "Only the U1 viewer on this computer can use the printer relay.")
         path = self.path[len("/relay"):]
         if path == "/ping":  # lets the viewer know the relay is here
@@ -217,9 +263,9 @@ def viewer_running(port):
         return False
 
 
-def start_server():
+def start_server(ports=PORTS):
     """Return the port the viewer is served on, starting a server if needed."""
-    for port in PORTS:
+    for port in ports:
         if viewer_running(port):
             return port, None
         try:
@@ -228,7 +274,7 @@ def start_server():
             continue  # port taken by something else
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         return port, srv
-    raise RuntimeError(f"No free port between {PORTS.start} and {PORTS.stop - 1}.")
+    raise RuntimeError(f"No free port between {ports[0]} and {ports[-1]}.")
 
 
 # ---------- browser window ----------
@@ -326,8 +372,11 @@ def main():
         message(f"index.html wasn't found next to the launcher folder:\n{ROOT}", error=True)
         return 1
     serve_only = "--serve" in sys.argv
+    ports = PORTS
+    if "--port" in sys.argv:  # a fixed port, for testing a changed copy beside the one running at sign-in
+        ports = [int(sys.argv[sys.argv.index("--port") + 1])]
     try:
-        port, srv = start_server()
+        port, srv = start_server(ports)
     except Exception as e:
         if not serve_only:
             message(f"Couldn't start the viewer: {e}", error=True)

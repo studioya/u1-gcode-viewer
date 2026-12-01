@@ -1,0 +1,892 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Calibration prints for the Snapmaker U1, per filament and per head, and a record of what they showed.">
+<style>:root{color-scheme:light} body{margin:0} [hidden]{display:none!important}</style>
+<title>U1 Calibration</title>
+<link rel="icon" href="favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Same tokens as the viewer (index.html), so the two pages read as one tool. */
+:root {
+  --bg: #ecebe7; --panel: #fbfaf7; --ink: #1f1e1b; --muted: #67625a; --line: #d8d3c9; --chip: #e4e0d7;
+  --accent: #865814; --accent-ink: #ffffff; --ok: #2d7a4c; --warn: #a2620b; --bad: #b2362a; --note: #3a679c;
+  --f-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #121315; --panel: #1a1b1e; --ink: #ebe8e2; --muted: #a39e94; --line: #2d2e32; --chip: #26272b;
+    --accent: #d6a24c; --accent-ink: #1b1306; --ok: #5db480; --warn: #e3a447; --bad: #e86c5f; --note: #7ea9dc; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html, body { min-height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.45 var(--f-body); }
+button, select, input, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: inherit; }
+.app { max-width: 1280px; margin: 0 auto; padding: 12px max(16px, env(safe-area-inset-right, 0px)) 32px max(16px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 12px; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.mark { font: 700 15px/1 var(--f-display); letter-spacing: .04em; background: var(--ink); color: var(--bg); padding: 8px 9px; border-radius: 6px; }
+.brand h1 { font: 700 19px/1.1 var(--f-display); margin: 0; letter-spacing: -.01em; }
+.brand .sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel); padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 500; white-space: nowrap; text-decoration: none; }
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.07); }
+.btn.small { padding: 4px 9px; font-size: 13px; }
+.btn:disabled { opacity: .5; cursor: default; }
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); }
+.tabs button { border: 0; background: none; padding: 9px 14px; font-weight: 500; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; font: 600 11px/18px var(--f-body); text-align: center; background: var(--warn); color: #fff; }
+.grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px; align-items: start; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.card h2 { margin: 0; font: 600 12px/1.2 var(--f-body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.card h3 { margin: 0; font: 700 17px/1.2 var(--f-display); }
+.note { font-size: 12.5px; color: var(--muted); margin: 0; }
+.err { color: var(--bad); }
+.sw { width: 16px; height: 16px; border-radius: 4px; flex: none; border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent); display: inline-block; }
+.heads { display: flex; flex-direction: column; gap: 6px; }
+.head { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 4px 10px; align-items: center; text-align: left; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 8px 10px; cursor: pointer; width: 100%; }
+.head[aria-current="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.head .n { font: 500 11px var(--f-mono); color: var(--muted); }
+.head .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.head .meta { grid-column: 2 / 4; font-size: 12px; color: var(--muted); }
+.it { white-space: nowrap; }
+.prog { height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; grid-column: 1 / 4; }
+.prog i { display: block; height: 100%; background: var(--ok); }
+.fhead { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.fhead .sw { width: 36px; height: 36px; border-radius: 8px; }
+.fhead div { flex: 1; min-width: 180px; }
+.fhead p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 14px; margin: 0; }
+.kv div { min-width: 0; }
+.kv dt { font-size: 11.5px; color: var(--muted); }
+.kv dd { margin: 1px 0 0; font: 500 16px/1.25 var(--f-mono); font-variant-numeric: tabular-nums; }
+.kv dd small { display: block; font: 11.5px var(--f-body); color: var(--muted); }
+.kv dd small.def { color: var(--warn); }
+.seq { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.seq > li { border-top: 1px solid var(--line); padding: 10px 0; display: flex; flex-direction: column; gap: 8px; }
+.seq > li:first-child { border-top: 0; }
+.row { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.row > .grow { flex: 1; min-width: 200px; }
+.num { font: 500 12px/22px var(--f-mono); width: 22px; height: 22px; border-radius: 50%; text-align: center; background: var(--chip); flex: none; }
+.num.done { background: var(--ok); color: #fff; }
+.num.wait { background: var(--warn); color: #fff; }
+.tname { font-weight: 600; }
+.status { font-size: 12.5px; color: var(--muted); }
+.status b { color: var(--ink); font-weight: 500; font-family: var(--f-mono); }
+.pill { font: 600 11px/1 var(--f-body); padding: 4px 7px; border-radius: 999px; background: var(--chip); white-space: nowrap; }
+.pill.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.pill.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.box { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field > span { font-size: 12.5px; font-weight: 500; }
+.field > small { font-size: 11.5px; color: var(--muted); }
+.field input, .field select, .field textarea { border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 6px 9px; min-width: 0; width: 100%; }
+.field input[type="number"], .field input.mono { font-family: var(--f-mono); }
+.field textarea { min-height: 54px; resize: vertical; }
+fieldset.hood { border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px 8px; margin: 0; display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+fieldset.hood legend { font-size: 12.5px; font-weight: 500; padding: 0 4px; }
+fieldset.hood label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+fieldset.hood input { accent-color: var(--accent); }
+fieldset.hood.missing { border-color: var(--bad); }
+.notes { margin: 0; padding-left: 18px; font-size: 13px; }
+.notes li + li { margin-top: 3px; }
+.file { font: 12.5px var(--f-mono); overflow-wrap: anywhere; }
+.msg { font-size: 12.5px; border-radius: 8px; padding: 8px 10px; background: var(--chip); }
+.msg.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.msg.bad { background: color-mix(in srgb, var(--bad) 14%, transparent); color: var(--bad); }
+.msg.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font: 600 11px/1.2 var(--f-body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.mono { font-family: var(--f-mono); font-size: 12px; white-space: nowrap; }
+.tablewrap { overflow-x: auto; }
+.others { display: flex; flex-direction: column; gap: 6px; }
+/* dragging filaments between heads */
+.head { user-select: none; -webkit-user-select: none; }
+.head .grip { margin-left: 8px; color: var(--muted); cursor: grab; touch-action: none; padding: 4px 2px; font-size: 14px; }
+.head.empty { cursor: default; border-style: dashed; }
+.head.empty .nm { color: var(--muted); font-weight: 400; }
+.dragging { opacity: .35; }
+.drop-over { outline: 2px dashed var(--ink); outline-offset: 2px; }
+#others { min-height: 44px; }
+.drag-ghost { position: fixed; left: 0; top: 0; z-index: 50; pointer-events: none; box-shadow: 0 10px 26px rgba(0,0,0,.22); background: var(--panel); opacity: .95; }
+body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select: none; }
+.dragnote { margin: 4px 0 0; }
+/* the colour picker in the filament form */
+fieldset.colours { border: 1px solid var(--line); border-radius: 7px; margin: 10px 0; padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+.palette { display: flex; flex-wrap: wrap; gap: 6px; }
+.chipc { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 9px 4px 5px; cursor: pointer; font-size: 13px; }
+.chipc .dot { width: 16px; height: 16px; border-radius: 3px; background: var(--c); border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); }
+.chipc[aria-checked="true"], .chipc.custom.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.chipc.custom input { width: 22px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; }
+.idline { margin: 8px 0 10px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.idline code { font: 500 13px var(--f-mono); }
+.plateform { display: flex; flex-direction: column; gap: 10px; }
+fieldset.slot { border: 1px solid var(--line); border-radius: 7px; margin: 0; padding: 6px 10px 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+fieldset.slot legend { font-size: 12.5px; font-weight: 500; padding: 0 4px; }
+fieldset.slot .field:first-of-type { grid-column: 1 / -1; }
+svg.bed { width: 100%; max-width: 560px; display: block; }
+svg.bed .plate { fill: var(--bg); stroke: var(--ink); stroke-width: .8; }
+svg.bed .probe { fill: none; stroke: var(--muted); stroke-width: .5; stroke-dasharray: 3 3; }
+svg.bed .reach { fill: none; stroke: var(--muted); stroke-width: .5; stroke-dasharray: 2 2; }
+svg.bed .band { stroke: var(--warn); stroke-width: .6; stroke-dasharray: 6 3; }
+svg.bed .part { fill: color-mix(in srgb, var(--ink) 12%, transparent); stroke: var(--ink); stroke-width: .8; }
+svg.bed text { font: 500 14px var(--f-mono); fill: var(--ink); }
+svg.bed text.dim { font-size: 8px; fill: var(--muted); }
+@media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+<link rel="stylesheet" data-skin href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" data-skin href="skin.css">
+<script>/* ?skin=off shows the page without Yarden's skin, for comparison */
+if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-skin]').forEach(l => l.remove());</script>
+</head>
+<body>
+<div class="app">
+  <header class="bar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">U1</span>
+      <div>
+        <h1>Calibration</h1>
+        <p class="sub">Test prints for each filament and the printer, and a record of what they showed.</p>
+      </div>
+    </div>
+    <a class="btn" href="./">Open the viewer</a>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button role="tab" id="tab-filaments" aria-selected="true" aria-controls="filaments">Filaments</button>
+    <button role="tab" id="tab-printer" aria-selected="false" aria-controls="printer">Printer</button>
+    <button role="tab" id="tab-plates" aria-selected="false" aria-controls="plates">Plates</button>
+    <button role="tab" id="tab-history" aria-selected="false" aria-controls="history">History</button>
+  </nav>
+
+  <p class="msg bad" id="loadErr" hidden></p>
+
+  <section id="filaments" role="tabpanel" aria-labelledby="tab-filaments">
+    <div class="grid">
+      <aside class="card">
+        <h2>Heads</h2>
+        <div class="heads" id="heads"></div>
+        <h2>Other filaments</h2>
+        <div class="others" id="others"></div>
+        <button class="btn" id="addFil" type="button">Add a filament</button>
+      </aside>
+      <div class="card" id="detail"></div>
+    </div>
+  </section>
+
+  <section id="printer" role="tabpanel" aria-labelledby="tab-printer" hidden>
+    <div class="grid">
+      <aside class="card">
+        <h2>Printer values</h2>
+        <dl class="kv" id="printerValues"></dl>
+        <p class="note">These come from the head alignment and frame prints. The U1's own calibrations are logged on the right.</p>
+      </aside>
+      <div class="card" id="printerDetail"></div>
+    </div>
+  </section>
+
+  <section id="plates" role="tabpanel" aria-labelledby="tab-plates" hidden>
+    <div class="grid">
+      <aside class="card">
+        <h2>One plate, several prints</h2>
+        <p class="note">Up to four calibration prints of one material, printed one object after another. Each is finished before the next starts, so the heads swap only between objects.</p>
+        <form id="plateForm" class="plateform" novalidate></form>
+      </aside>
+      <div class="card">
+        <h2>Top view</h2>
+        <div id="plateView"></div>
+        <p class="note" id="plateRules"></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="history" role="tabpanel" aria-labelledby="tab-history" hidden>
+    <div class="card">
+      <h2>Every print and result</h2>
+      <div class="tablewrap"><table id="histTable"></table></div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (v) => typeof v === 'number' ? String(+v.toFixed(4)) : esc(v);
+const day = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const when = (iso) => iso ? new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+
+let S = null;                       // the state from the server
+let selected = localStorage.getItem('u1cal-fil') || null;
+const open = {};                    // which test set-up panels are open, by "filament:test"
+const lastGen = {};                 // the last file generated per panel
+
+async function call(path, body) {
+  const r = await fetch(path, body === undefined
+    ? { headers: { 'X-U1-Cal': '1' }, cache: 'no-store' }
+    : { method: 'POST', headers: { 'X-U1-Cal': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  let j = null;
+  try { j = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error(j?.error?.message || `The server answered ${r.status}.`);
+  return j;
+}
+
+async function refresh() {
+  try {
+    S = await call('api/cal/state');
+    $('loadErr').hidden = true;
+  } catch (e) {
+    $('loadErr').hidden = false;
+    $('loadErr').textContent = location.protocol === 'file:'
+      ? 'Open this page from the U1 Viewer launcher (http://localhost:8765/calibration), not from disk. It reads and saves calibration data through the launcher.'
+      : `Couldn't load the calibration data: ${e.message}`;
+    return;
+  }
+  if (!selected || !S.filaments[selected]) selected = S.heads['1'] || Object.keys(S.filaments)[0] || null;
+  render();
+}
+
+// ---------- tabs ----------
+const tabs = ['filaments', 'printer', 'plates', 'history'];
+function showTab(t) {
+  tabs.forEach(x => { $('tab-' + x).setAttribute('aria-selected', x === t); $(x).hidden = x !== t; });
+  localStorage.setItem('u1cal-tab', t);
+}
+tabs.forEach(t => $('tab-' + t).addEventListener('click', () => showTab(t)));
+showTab(localStorage.getItem('u1cal-tab') || 'filaments');
+
+// ---------- helpers ----------
+const filTests = () => S.tests.filter(t => t.scope === 'filament').sort((a, b) => a.order - b.order);
+const pending = (fid, tid) => S.prints.filter(p => p.filament === fid && (!tid || p.test === tid) && !p.result && !p.skipped);
+const headOf = (fid) => { for (const [h, f] of Object.entries(S.heads)) if (f === fid) return +h; return null; };
+const testById = (id) => S.tests.find(t => t.id === id);
+const valLabel = (k) => (S.value_labels[k] || [k, ''])[0];
+const valUnit = (k) => (S.value_labels[k] || ['', ''])[1];
+
+function hoodField(name, recommended) {
+  return `<fieldset class="hood" data-hood>
+    <legend>Was the hood open or closed?${recommended ? ` <span class="note">(suggested: ${recommended})</span>` : ''}</legend>
+    <label><input type="radio" name="${name}" value="open" required> Open</label>
+    <label><input type="radio" name="${name}" value="closed" required> Closed</label>
+  </fieldset>`;
+}
+function readHood(form) {
+  const v = form.querySelector('[data-hood] input:checked')?.value;
+  form.querySelector('[data-hood]').classList.toggle('missing', !v);
+  return v;
+}
+function say(el, cls, text) { el.className = 'msg ' + cls; el.innerHTML = text; el.hidden = false; }
+
+// ---------- filaments tab ----------
+// A line of items breaks only between items: each item stays whole, and the "·" rides with the item before it.
+const items = (list) => list.filter(Boolean).map((t, i, a) => `<span class="it">${esc(t)}${i < a.length - 1 ? ' ·' : ''}</span>`).join(' ');
+
+const GRIP = '<span class="grip" aria-hidden="true" title="Drag to another head">⠿</span>';
+
+function headCard(h, fid) {
+  const f = fid && S.filaments[fid];
+  if (!f) return `<div class="head empty" data-head="${h}"><span class="sw" style="background:transparent"></span><span class="nm">Empty</span><span class="n">HEAD ${h}</span>
+    <span class="meta">Drag a filament here to load it.</span></div>`;
+  const tests = filTests();
+  const done = tests.filter(t => f.done[t.id]).length;
+  const wait = pending(fid).length;
+  return `<button class="head" type="button" data-fil="${esc(fid)}" data-head="${h}" aria-current="${fid === selected}"
+      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="Drag onto another head to swap. Alt+↑/↓ swaps with the next head.">
+    <span class="sw" style="background:${esc(f.colour)}"></span><span class="nm">${esc(f.name)}</span><span class="n">HEAD ${h}${GRIP}</span>
+    <span class="meta">${items([f.material, `${done} of ${tests.length} calibrated`, wait ? `${wait} awaiting a result` : ''])}</span>
+    <span class="prog"><i style="width:${(done / tests.length * 100).toFixed(0)}%"></i></span>
+  </button>`;
+}
+
+function renderSide() {
+  $('heads').innerHTML = ['1', '2', '3', '4'].map(h => headCard(h, S.heads[h])).join('')
+    + '<p class="note dragnote">Drag a filament onto another head to swap them, or onto Other filaments to unload it.</p>';
+  const loaded = new Set(Object.values(S.heads));
+  const others = Object.values(S.filaments).filter(f => !loaded.has(f.id));
+  $('others').innerHTML = others.length ? others.map(f => `<button class="head" type="button" data-fil="${esc(f.id)}" aria-current="${f.id === selected}" title="Drag onto a head to load it">
+      <span class="sw" style="background:${esc(f.colour)}"></span><span class="nm">${esc(f.name)}</span><span class="n">${esc(f.material)}${GRIP}</span></button>`).join('')
+    : '<p class="note">None. Drag a head here to unload its filament.</p>';
+  document.querySelectorAll('[data-fil]').forEach(b => {
+    b.addEventListener('click', (ev) => {
+      if (dragJustEnded) { ev.preventDefault(); return; }
+      selected = b.dataset.fil; localStorage.setItem('u1cal-fil', selected); render();
+      // in one column the details sit below the list: bring them into view
+      if (matchMedia('(max-width: 860px)').matches) $('detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    b.addEventListener('pointerdown', startDrag);
+    if (b.dataset.head) b.addEventListener('keydown', (ev) => {
+      if (!ev.altKey || (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown')) return;
+      ev.preventDefault();
+      const h = +b.dataset.head, to = h + (ev.key === 'ArrowUp' ? -1 : 1);
+      if (to >= 1 && to <= 4) moveFilament(b.dataset.fil, h, String(to), true);
+    });
+  });
+}
+
+// ---------- drag a filament between heads (mouse anywhere on the row, touch on the ⠿ grip) ----------
+let drag = null, dragJustEnded = false;
+function startDrag(ev) {
+  if (ev.button !== 0) return;
+  if (ev.pointerType !== 'mouse' && !ev.target.closest('.grip')) return;  // on touch, the row scrolls; the grip drags
+  const src = ev.currentTarget;
+  ev.preventDefault();  // no text selection while dragging (the click that selects still fires)
+  drag = { src, fid: src.dataset.fil, from: src.dataset.head || null, x: ev.clientX, y: ev.clientY, on: false, ghost: null, over: null };
+  src.setPointerCapture(ev.pointerId);
+  src.addEventListener('pointermove', moveDrag);
+  src.addEventListener('pointerup', endDrag, { once: true });
+  src.addEventListener('pointercancel', endDrag, { once: true });
+}
+function moveDrag(ev) {
+  if (!drag) return;
+  if (!drag.on) {
+    if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) < 6) return;
+    drag.on = true;
+    const r = drag.src.getBoundingClientRect();
+    drag.dx = drag.x - r.left; drag.dy = drag.y - r.top;
+    drag.ghost = drag.src.cloneNode(true);
+    drag.ghost.className = 'head drag-ghost';
+    drag.ghost.style.width = r.width + 'px';
+    document.body.appendChild(drag.ghost);
+    drag.src.classList.add('dragging');
+    document.body.classList.add('is-dragging');
+  }
+  drag.ghost.style.transform = `translate(${ev.clientX - drag.dx}px, ${ev.clientY - drag.dy}px)`;
+  drag.ghost.style.visibility = 'hidden';
+  const under = document.elementFromPoint(ev.clientX, ev.clientY);
+  drag.ghost.style.visibility = '';
+  let t = under && under.closest('[data-head], #others');
+  if (t && t.dataset.head && t.dataset.head === drag.from) t = null;
+  if (t && t.id === 'others' && !drag.from) t = null;
+  if (t !== drag.over) { drag.over?.classList.remove('drop-over'); drag.over = t; t?.classList.add('drop-over'); }
+}
+function endDrag(ev) {
+  const d = drag; drag = null;
+  if (!d) return;
+  d.src.removeEventListener('pointermove', moveDrag);
+  if (!d.on) return;  // a click, handled by the click handler
+  d.ghost.remove(); d.src.classList.remove('dragging'); document.body.classList.remove('is-dragging');
+  d.over?.classList.remove('drop-over');
+  dragJustEnded = true; setTimeout(() => { dragJustEnded = false; }, 0);
+  if (!d.over) return;
+  moveFilament(d.fid, d.from, d.over.id === 'others' ? null : d.over.dataset.head);
+}
+async function moveFilament(fid, from, to, keepFocus) {
+  const heads = { ...S.heads };
+  const displaced = to ? heads[to] || null : null;
+  if (to) heads[to] = fid;
+  if (from) heads[from] = to ? displaced : null;   // a swap; from Other filaments, the displaced one is unloaded
+  const name = (id) => S.filaments[id]?.name;
+  const what = !to ? `Unloaded ${name(fid)} from head ${from}.`
+    : from && displaced ? `Swapped: ${name(fid)} to head ${to}, ${name(displaced)} to head ${from}.`
+    : `Loaded ${name(fid)} into head ${to}${displaced ? `; ${name(displaced)} is unloaded` : ''}.`;
+  try {
+    await call('api/cal/heads', { heads });
+    await refresh();
+    flash(what);
+    if (keepFocus && to) document.querySelector(`.head[data-head="${to}"]`)?.focus();
+  } catch (e) { flash(e.message); }
+}
+
+function valuesGrid(f) {
+  const eff = f.effective, vals = f.values || {};
+  const keys = Object.keys(S.value_labels);
+  return keys.map(k => {
+    const v = vals[k];
+    let shown = v ? v.value : (k === 'shrink_xy' ? 0 : eff[k]);
+    let src = v ? `${v.test === 'manual' ? 'set by hand' : 'calibrated'} ${day(v.date)}${v.hood ? ', hood ' + v.hood : ''}` : `${esc(f.material)} default`;
+    if (k === 'pressure_advance' && v?.per_head) src += ' · ' + Object.entries(v.per_head).map(([h, x]) => `head ${h}: ${fmt(x)}`).join(', ');
+    return `<div><dt>${esc(valLabel(k))}</dt><dd>${fmt(shown)}${valUnit(k) && valUnit(k) !== '%' ? ' ' + esc(valUnit(k)) : valUnit(k)}
+      <small class="${v ? '' : 'def'}">${src}</small></dd></div>`;
+  }).join('');
+}
+
+function testParamsHtml(t, params, key) {
+  return t.params.map(p => {
+    const v = params[p.key];
+    const val = Array.isArray(v) ? v.join(', ') : v;
+    return `<label class="field"><span>${esc(p.label)}${p.unit ? ` (${esc(p.unit)})` : ''}</span>
+      <input name="${esc(p.key)}" ${p.type === 'list' ? 'class="mono"' : `type="number" step="any"`} value="${esc(val)}" required></label>`;
+  }).join('');
+}
+
+function resultForm(p, rec) {
+  const t = testById(p.test);
+  const fields = t.result.map(r => {
+    if (r.type === 'pick') {
+      return `<label class="field" style="grid-column:1/-1"><span>${esc(r.label)}</span>
+        <select name="${esc(r.key)}"><option value="">Choose…</option>${p.options.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join('')}</select></label>`;
+    }
+    return `<label class="field"><span>${esc(r.label)}${r.unit ? ` (${esc(r.unit)})` : ''}</span>
+      <input name="${esc(r.key)}" type="number" step="any">${r.help ? `<small>${esc(r.help)}</small>` : ''}</label>`;
+  }).join('');
+  return `<form class="box" data-record="${esc(p.id)}" novalidate>
+    <div class="row"><div class="grow"><span class="tname">Record what it showed</span>
+      <div class="status">Printed from <span class="file">${esc(p.file)}</span>, ${when(p.date)}</div></div>
+      <a class="btn small" href="./?file=${encodeURIComponent(p.file)}" target="_blank" rel="noopener">Open in viewer</a></div>
+    ${p.notes?.length ? `<ul class="notes">${p.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
+    <div class="fields">${fields}</div>
+    ${hoodField('hood-' + p.id, rec)}
+    <label class="field"><span>Notes</span><textarea name="notes" placeholder="What you saw, the room, how long the spool was out…"></textarea></label>
+    <div class="row"><button class="btn primary" type="submit">Save result</button>
+      <button class="btn" type="button" data-skip="${esc(p.id)}">It didn't print</button></div>
+    <p class="msg" hidden></p>
+  </form>`;
+}
+
+function testItem(t, f, head, key) {
+  const fid = f ? f.id : null;
+  const done = f ? f.done[t.id] : S.printer_done[t.id];
+  const waits = S.prints.filter(p => p.filament === fid && p.test === t.id && !p.result && !p.skipped);
+  const cls = waits.length ? 'wait' : done ? 'done' : '';
+  let status = 'Not run yet.';
+  if (done) {
+    const ap = Object.entries(done.applied || {}).map(([k, v]) => `${esc(valLabel(k.replace('printer.', '')))} <b>${typeof v.to === 'object' ? esc(JSON.stringify(v.to)) : fmt(v.to)}</b>`).join(', ');
+    status = `Last result ${day(done.date)}${done.hood ? `, hood ${done.hood}` : ''}${ap ? ': ' + ap : ''}.`;
+  }
+  const isOpen = open[key];
+  const gen = lastGen[key];
+  return `<li>
+    <div class="row"><span class="num ${cls}">${t.order}</span>
+      <div class="grow"><div class="tname">${esc(t.name)}</div><p class="note">${esc(t.purpose)}</p>
+        <div class="status">${status}${waits.length ? ` <span class="pill warn">${waits.length} awaiting a result</span>` : ''}</div></div>
+      <button class="btn small" type="button" data-toggle="${esc(key)}" aria-expanded="${!!isOpen}">${isOpen ? 'Close' : done ? 'Print again' : 'Set up a print'}</button>
+    </div>
+    ${isOpen ? `<form class="box" data-gen="${esc(key)}" data-test="${esc(t.id)}" data-fil="${esc(fid || '')}" novalidate>
+      ${isOpen.loading ? '<p class="note">Working out a range from what\'s known so far…</p>' : `
+      <div class="fields">${t.params.length ? testParamsHtml(t, isOpen.params, key) : ''}
+        ${f ? `<label class="field"><span>Head</span><select name="head">${[1, 2, 3, 4].map(h => `<option value="${h}" ${h === (isOpen.head || head) ? 'selected' : ''}>Head ${h}${S.heads[h] === fid ? ' (loaded)' : ''}</option>`).join('')}</select></label>` : ''}</div>
+      <p class="note">Suggested hood: <b>${esc(isOpen.hood)}</b>. ${f && f.material !== 'PLA' && f.material !== 'PETG' ? 'ABS and ASA warp and crack in a draught.' : 'PLA can soften in the extruder in a closed, warm chamber.'}</p>
+      <div class="row"><button class="btn primary" type="submit">Generate G-code</button></div>`}
+      <p class="msg" ${gen ? '' : 'hidden'}>${gen || ''}</p>
+    </form>` : ''}
+    ${waits.map(p => resultForm(p, isOpen?.hood || (f ? S.materials[f.material]?.hood : null))).join('')}
+  </li>`;
+}
+
+function renderDetail() {
+  const f = selected && S.filaments[selected];
+  const d = $('detail');
+  if (!f) { d.innerHTML = '<p class="note">Add a filament to start.</p>'; return; }
+  const head = headOf(f.id);
+  d.innerHTML = `
+    <div class="fhead"><span class="sw" style="background:${esc(f.colour)}"></span>
+      <div><h3>${esc(f.name)}</h3><p>${items([f.brand || 'No brand', f.material, head ? 'head ' + head : 'not loaded'])}${f.notes ? `<br>${esc(f.notes)}` : ''}</p></div>
+      <button class="btn small" type="button" id="editFil">Edit</button>
+      <button class="btn small" type="button" id="setVal">Set a value by hand</button></div>
+    <div class="box" id="filForm" hidden></div>
+    <div class="box" id="valForm" hidden></div>
+    <h2>Values it prints with</h2>
+    <dl class="kv">${valuesGrid(f)}</dl>
+    <h2>Calibration, in order</h2>
+    <p class="note">Each print assumes the ones above it are done. Values from a result are used for every later print with this filament.</p>
+    <ol class="seq">${filTests().map(t => testItem(t, f, head || 1, f.id + ':' + t.id)).join('')}</ol>`;
+  $('editFil').addEventListener('click', () => filamentForm(f));
+  $('setVal').addEventListener('click', () => valueForm(f));
+  wireTests(d);
+}
+
+function wireTests(root) {
+  root.querySelectorAll('[data-toggle]').forEach(b => b.addEventListener('click', async () => {
+    const key = b.dataset.toggle;
+    if (open[key]) { delete open[key]; render(); return; }
+    const [fid, tid] = key.split(':');
+    open[key] = { loading: true };
+    render();
+    try {
+      const s = await call('api/cal/suggest', { test: tid, filament: fid === 'printer' ? null : fid, head: fid !== 'printer' ? headOf(fid) : null });
+      open[key] = { params: s.params, hood: s.hood, head: fid !== 'printer' ? headOf(fid) : null };
+    } catch (e) { open[key] = { params: {}, hood: '', error: e.message }; }
+    render();
+  }));
+  root.querySelectorAll('form[data-gen]').forEach(form => form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const key = form.dataset.gen, t = testById(form.dataset.test);
+    const params = {};
+    t.params.forEach(p => { const v = form.elements[p.key].value; params[p.key] = p.type === 'list' ? v.split(/[,\s]+/).filter(Boolean) : v; });
+    const head = form.elements.head ? +form.elements.head.value : null;
+    open[key].params = params; open[key].head = head;
+    const msg = form.querySelector('.msg');
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    say(msg, '', 'Writing the G-code…');
+    try {
+      const r = await call('api/cal/generate', { test: t.id, filament: form.dataset.fil || null, head, params });
+      lastGen[key] = `Saved <span class="file">${esc(r.file)}</span> to the U1 jobs folder. <a href="./?file=${encodeURIComponent(r.file)}" target="_blank" rel="noopener">Open it in the viewer</a> to check it and send it to the printer. Record the result below once it's printed.`;
+      await refresh();
+    } catch (e) { btn.disabled = false; say(msg, 'bad', esc(e.message)); }
+  }));
+  root.querySelectorAll('form[data-record]').forEach(form => form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const msg = form.querySelector('.msg');
+    const hood = readHood(form);
+    if (!hood) { say(msg, 'bad', 'Say whether the hood was open or closed. It\'s kept with every result so we can compare them later.'); return; }
+    const p = S.prints.find(x => x.id === form.dataset.record);
+    const result = {};
+    testById(p.test).result.forEach(r => { const v = form.elements[r.key].value; if (v !== '') result[r.key] = v; });
+    try {
+      const r = await call('api/cal/record', { print_id: p.id, result, hood, notes: form.elements.notes.value });
+      const ap = Object.entries(r.applied || {}).map(([k, v]) => `${valLabel(k.replace('printer.', ''))}: ${v.from ?? 'default'} → ${typeof v.to === 'object' ? JSON.stringify(v.to) : v.to}`);
+      Object.keys(lastGen).forEach(k => { if (k.endsWith(':' + p.test)) delete lastGen[k]; });
+      Object.keys(open).forEach(k => { if (k.endsWith(':' + p.test)) delete open[k]; });
+      await refresh();
+      flash(ap.length ? 'Saved. ' + ap.join(' · ') : 'Saved.');
+    } catch (e) { say(msg, 'bad', esc(e.message)); }
+  }));
+  root.querySelectorAll('[data-skip]').forEach(b => b.addEventListener('click', async () => {
+    if (!confirm('Mark this print as not printed? It stays in the history, without a result.')) return;
+    await call('api/cal/skip', { print_id: b.dataset.skip });
+    refresh();
+  }));
+}
+
+function flash(text) {
+  const d = document.createElement('p');
+  d.className = 'msg ok'; d.textContent = text; d.setAttribute('role', 'status');
+  d.style.cssText = 'position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:9;max-width:min(560px,90vw);box-shadow:0 4px 18px rgba(0,0,0,.18);background:var(--panel)';
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), 6000);
+}
+
+function filamentForm(f) {
+  const box = $('filForm');
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false;
+  // the colour is part of what the filament is: brand + material + colour make its id
+  const hasColour = f && /^#[0-9a-f]{6}$/i.test(f.colour || '') && f.colour_name !== undefined;
+  const cur = { colour: (hasColour ? f.colour : '').toUpperCase(), name: hasColour ? f.colour_name : '' };
+  const autoName = () => [form.elements.brand.value.trim(), form.elements.material.value, cur.name].filter(Boolean).join(' ');
+  let nameTouched = !!f && f.name !== [f.brand, f.material, f.colour_name].filter(Boolean).join(' ');
+  box.innerHTML = `<form novalidate>
+    <div class="fields">
+      <label class="field"><span>Brand</span><input name="brand" value="${esc(f?.brand)}" autocomplete="off"></label>
+      <label class="field"><span>Material</span><select name="material">${Object.keys(S.materials).map(m => `<option ${m === (f?.material || 'PLA') ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
+    </div>
+    <fieldset class="colours"><legend>Colour</legend>
+      <div class="palette" role="radiogroup" aria-label="Filament colour">
+        ${S.colours.map(([n, hex]) => `<button type="button" class="chipc" role="radio" data-name="${esc(n)}" data-hex="${hex}" aria-checked="false" title="${esc(n)}" style="--c:${hex}"><span class="dot"></span><span>${esc(n)}</span></button>`).join('')}
+        <label class="chipc custom" title="Any other colour"><input type="color" name="custom" value="${esc(cur.colour || '#888888')}"><span>Other…</span></label>
+      </div>
+      <div class="fields">
+        <label class="field"><span>Colour name</span><input name="colour_name" value="${esc(cur.name)}" placeholder="for example Galaxy black" autocomplete="off"><small>Goes into the filament's id. Leave it empty to use the colour's code.</small></label>
+        <label class="field"><span>Name</span><input name="name" value="${esc(f?.name)}" autocomplete="off"><small>Filled in from brand, material and colour unless you change it.</small></label>
+      </div>
+    </fieldset>
+    <label class="field"><span>Notes</span><input name="notes" value="${esc(f?.notes)}"></label>
+    <p class="idline"><span class="note">ID</span> <code id="fidPreview"></code> <span class="note" id="fidNote"></span></p>
+    <div class="row"><button class="btn primary" type="submit">${f ? 'Save' : 'Add filament'}</button></div>
+    <p class="msg" hidden></p></form>`;
+  const form = box.querySelector('form');
+  const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  const idOf = () => slug([form.elements.brand.value.trim(), form.elements.material.value, cur.name || cur.colour.replace('#', '')].filter(Boolean).join('-'));
+  function update() {
+    form.querySelectorAll('.chipc[data-hex]').forEach(b => b.setAttribute('aria-checked', String(b.dataset.hex === cur.colour && b.dataset.name === cur.name)));
+    const custom = cur.colour && !S.colours.some(([n, h]) => h === cur.colour && n === cur.name);
+    form.querySelector('.chipc.custom').classList.toggle('on', !!custom);
+    if (!nameTouched) form.elements.name.value = autoName();
+    const id = cur.colour ? idOf() : '';
+    $('fidPreview').textContent = id || 'pick a colour';
+    const taken = id && S.filaments[id] && id !== f?.id;
+    $('fidNote').textContent = taken ? `already used by ${S.filaments[id].name}` : f && id && id !== f.id ? 'renames this filament; its history moves with it' : '';
+    $('fidNote').classList.toggle('err', !!taken);
+  }
+  form.querySelectorAll('.chipc[data-hex]').forEach(b => b.addEventListener('click', () => {
+    const prevAuto = S.colours.some(([n]) => n === form.elements.colour_name.value);
+    cur.colour = b.dataset.hex;
+    if (prevAuto || !form.elements.colour_name.value) { cur.name = b.dataset.name; form.elements.colour_name.value = cur.name; }
+    update();
+  }));
+  form.elements.custom.addEventListener('input', (e) => {
+    cur.colour = e.target.value.toUpperCase();
+    if (S.colours.some(([n]) => n === cur.name)) { cur.name = ''; form.elements.colour_name.value = ''; }
+    update();
+  });
+  form.elements.colour_name.addEventListener('input', (e) => { cur.name = e.target.value.trim(); update(); });
+  form.elements.brand.addEventListener('input', update);
+  form.elements.material.addEventListener('change', update);
+  form.elements.name.addEventListener('input', () => { nameTouched = form.elements.name.value.trim() !== ''; });
+  update();
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (!cur.colour) { say(form.querySelector('.msg'), 'bad', 'Pick the filament\'s colour. It\'s part of what makes this filament its own.'); return; }
+    const body = { brand: form.elements.brand.value, material: form.elements.material.value, colour: cur.colour,
+      colour_name: cur.name, name: form.elements.name.value, notes: form.elements.notes.value };
+    if (f) body.id = f.id;
+    try {
+      const r = await call('api/cal/filament', body);
+      selected = r.id; localStorage.setItem('u1cal-fil', selected); box.hidden = true; await refresh();
+      flash(f && r.id !== f.id ? `Saved as ${r.name}. Its id is now ${r.id}.` : `Saved ${r.name}.`);
+    } catch (e) { say(form.querySelector('.msg'), 'bad', esc(e.message)); }
+  });
+}
+
+function valueForm(f) {
+  const box = $('valForm');
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = `<form novalidate>
+    <p class="note">For a value you found outside the suite: from a datasheet, another slicer or a print. Leave the value empty to go back to the default.</p>
+    <div class="fields" style="margin-top:8px">
+      <label class="field"><span>Value</span><select name="key">${Object.keys(S.value_labels).map(k => `<option value="${k}">${esc(valLabel(k))}</option>`).join('')}</select></label>
+      <label class="field"><span>New value</span><input name="value" type="number" step="any"></label>
+    </div>
+    <div style="margin-top:10px">${hoodField('hood-val', S.materials[f.material]?.hood)}</div>
+    <label class="field" style="margin-top:10px"><span>Where it comes from</span><input name="notes"></label>
+    <div class="row" style="margin-top:10px"><button class="btn primary" type="submit">Save</button></div>
+    <p class="msg" hidden></p></form>`;
+  const form = box.querySelector('form');
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const value = form.elements.value.value;
+    const hood = value === '' ? null : readHood(form);
+    if (value !== '' && !hood) { say(form.querySelector('.msg'), 'bad', 'Say whether the hood was open or closed when this value was found.'); return; }
+    try { await call('api/cal/value', { filament: f.id, key: form.elements.key.value, value, hood, notes: form.elements.notes.value }); box.hidden = true; refresh(); }
+    catch (e) { say(form.querySelector('.msg'), 'bad', esc(e.message)); }
+  });
+}
+
+$('addFil').addEventListener('click', () => { if (!$('filForm')) return; $('filForm').hidden = true; filamentForm(null); $('filForm').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+
+// ---------- printer tab ----------
+function renderPrinter() {
+  const pv = S.printer.values || {};
+  const rows = [];
+  for (const [k, v] of Object.entries(pv)) {
+    const shown = typeof v.value === 'object' ? Object.entries(v.value).map(([a, b]) => `${a.toUpperCase()} ${b ?? '–'}`).join(' · ') : fmt(v.value);
+    rows.push(`<div><dt>${esc(k.replace(/_/g, ' ').replace('head', 'Head ').replace('skew deg', 'XY skew (°)'))}</dt><dd>${shown}<small>${day(v.date)}${v.hood ? ', hood ' + v.hood : ''}</small></dd></div>`);
+  }
+  $('printerValues').innerHTML = rows.join('') || '<p class="note">Nothing measured yet.</p>';
+  const printerTests = S.tests.filter(t => t.scope === 'printer');
+  const fw = S.printer.firmware || {};
+  $('printerDetail').innerHTML = `
+    <h2>Printed checks</h2>
+    <ol class="seq">${printerTests.map(t => testItem(t, null, 1, 'printer:' + t.id)).join('')}</ol>
+    <h2>The U1's own calibrations</h2>
+    <p class="note">The printer runs these itself. Log each run here so the history shows what changed and when.</p>
+    <ol class="seq">${S.firmware.map((r, i) => `<li><div class="row"><span class="num ${fw[r.id] ? 'done' : ''}">${i + 1}</span>
+      <div class="grow"><div class="tname">${esc(r.name)}</div><p class="note">${esc(r.how)}</p>
+        <div class="status">${fw[r.id] ? `Last run ${day(fw[r.id].date)}, hood ${esc(fw[r.id].hood)}${Object.values(fw[r.id].values || {}).some(Boolean) ? ': ' + Object.entries(fw[r.id].values).filter(([, v]) => v).map(([k, v]) => `${esc(k.replace(/_/g, ' '))} <b>${esc(v)}</b>`).join(', ') : ''}${fw[r.id].notes ? ' · ' + esc(fw[r.id].notes) : ''}` : 'Not logged yet.'}</div></div>
+      <button class="btn small" type="button" data-fw="${esc(r.id)}">Log a run</button></div>
+      <form class="box" data-fwform="${esc(r.id)}" hidden novalidate>
+        ${r.fields.length ? `<div class="fields">${r.fields.map(k => `<label class="field"><span>${esc(k.replace(/_/g, ' '))}</span><input name="${esc(k)}" class="mono"></label>`).join('')}</div>` : ''}
+        ${hoodField('hood-fw-' + r.id)}
+        <label class="field"><span>Notes</span><input name="notes"></label>
+        <div class="row"><button class="btn primary small" type="submit">Save</button></div><p class="msg" hidden></p>
+      </form></li>`).join('')}</ol>`;
+  wireTests($('printerDetail'));
+  document.querySelectorAll('[data-fw]').forEach(b => b.addEventListener('click', () => {
+    const f = document.querySelector(`[data-fwform="${b.dataset.fw}"]`); f.hidden = !f.hidden;
+  }));
+  document.querySelectorAll('[data-fwform]').forEach(form => form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const hood = readHood(form);
+    if (!hood) { say(form.querySelector('.msg'), 'bad', 'Say whether the hood was open or closed.'); return; }
+    const r = S.firmware.find(x => x.id === form.dataset.fwform);
+    const values = Object.fromEntries(r.fields.map(k => [k, form.elements[k].value]));
+    try { await call('api/cal/firmware', { item: r.id, values, hood, notes: form.elements.notes.value }); refresh(); }
+    catch (e) { say(form.querySelector('.msg'), 'bad', esc(e.message)); }
+  }));
+}
+
+// ---------- plates tab ----------
+let plate = null;          // {material, slots: [{filament, head, test}]}
+let platePlan = null;      // the last layout the server worked out
+const nextTest = (fid) => filTests().find(t => !S.filaments[fid].done[t.id])?.id || filTests()[0].id;
+
+function defaultPlate(material) {
+  const slots = [];
+  for (const h of ['1', '2', '3', '4']) {
+    const fid = S.heads[h];
+    if (fid && S.filaments[fid]?.material === material) slots.push({ filament: fid, head: +h, test: nextTest(fid) });
+  }
+  while (slots.length < 4) slots.push({ filament: '', head: 1, test: 'flow' });
+  return { material, slots };
+}
+
+function renderPlates() {
+  const mats = [...new Set(Object.values(S.filaments).map(f => f.material))];
+  if (!plate || !mats.includes(plate.material)) plate = defaultPlate(S.filaments[S.heads['1']]?.material || mats[0]);
+  const fils = Object.values(S.filaments).filter(f => f.material === plate.material);
+  const form = $('plateForm');
+  form.innerHTML = `
+    <label class="field"><span>Material</span><select name="material">${mats.map(m => `<option ${m === plate.material ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+    ${plate.slots.map((sl, i) => `<fieldset class="slot"><legend>Print ${i + 1}</legend>
+      <label class="field"><span>Filament</span><select name="f${i}"><option value="">None</option>${fils.map(f => `<option value="${esc(f.id)}" ${f.id === sl.filament ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
+      <label class="field"><span>Head</span><select name="h${i}">${[1, 2, 3, 4].map(h => `<option value="${h}" ${h === sl.head ? 'selected' : ''}>Head ${h}${sl.filament && S.heads[h] === sl.filament ? ' (loaded)' : ''}</option>`).join('')}</select></label>
+      <label class="field"><span>Test</span><select name="t${i}">${filTests().map(t => `<option value="${t.id}" ${t.id === sl.test ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
+    </fieldset>`).join('')}
+    <p class="note">Each print uses its filament's suggested range, as on the Filaments tab. On a plate of two or more, the shrink frame is 60mm instead of 100mm so it fits.</p>
+    <div class="row"><button class="btn" type="button" id="plateCheck">Check the layout</button>
+      <button class="btn primary" type="submit">Generate plate</button></div>
+    <p class="msg" id="plateMsg" hidden></p>`;
+  form.elements.material.addEventListener('change', () => { plate = defaultPlate(form.elements.material.value); platePlan = null; render(); });
+  plate.slots.forEach((sl, i) => {
+    form.elements['f' + i].addEventListener('change', (e) => {
+      sl.filament = e.target.value;
+      const h = sl.filament && headOf(sl.filament);
+      if (h) sl.head = h;
+      if (sl.filament) sl.test = nextTest(sl.filament);
+      platePlan = null; render();
+    });
+    form.elements['h' + i].addEventListener('change', (e) => { sl.head = +e.target.value; platePlan = null; drawPlate(); });
+    form.elements['t' + i].addEventListener('change', (e) => { sl.test = e.target.value; platePlan = null; drawPlate(); });
+  });
+  $('plateCheck').addEventListener('click', () => checkPlate(false));
+  form.addEventListener('submit', (ev) => { ev.preventDefault(); checkPlate(true); });
+  drawPlate();
+}
+
+function plateJobs() {
+  const jobs = plate.slots.filter(s => s.filament).map(s => ({ test: s.test, filament: s.filament, head: s.head, params: {} }));
+  if (jobs.length > 1) jobs.forEach(j => { if (j.test === 'dimensions') j.params.size = 60; });
+  return jobs;
+}
+
+async function checkPlate(make) {
+  const jobs = plateJobs();
+  if (!jobs.length) { say($('plateMsg'), 'bad', 'Pick a filament for at least one print.'); return; }
+  say($('plateMsg'), '', make ? 'Writing the plate…' : 'Working out the layout…');
+  try {
+    if (make) {
+      const r = await call('api/cal/plate/generate', { jobs });
+      platePlan = r.plan;
+      await refresh();
+      say($('plateMsg'), 'ok', `Saved <span class="file">${esc(r.file)}</span>: ${r.layers} layers and ${r.swaps} head swap${r.swaps === 1 ? '' : 's'}. <a href="./?file=${encodeURIComponent(r.file)}" target="_blank" rel="noopener">Open it in the viewer</a>. Each print's result goes in on the Filaments tab, as usual.`);
+    } else {
+      platePlan = await call('api/cal/plate/plan', { jobs });
+      drawPlate();
+      const load = (platePlan.load || []).map(esc).join(' ');
+      say($('plateMsg'), platePlan.ok ? (load ? 'warn' : 'ok') : 'bad', platePlan.ok ? `It fits. The numbers are the order they print in.${load ? ' ' + load : ''}` : esc(platePlan.reasons.join(' ')));
+    }
+  } catch (e) { say($('plateMsg'), 'bad', esc(e.message)); }
+}
+
+function drawPlate() {
+  const v = $('plateView');
+  if (!platePlan) { v.innerHTML = '<p class="note">Check the layout to see where each print goes.</p>'; $('plateRules').textContent = ''; return; }
+  const R = platePlan.rules, Y = (y) => 272 - y;
+  const objs = platePlan.objects;
+  const shapes = platePlan.ok ? objs.map((o) => {
+    const [x0, y0, x1, y1] = o.rect, half = R.radius / 2;
+    const tall = o.height > R.rod_height && o.printed < objs.length;
+    return `<g clip-path="url(#bedclip)">
+      <rect class="reach" x="${x0 - half}" y="${Y(y1) - half}" width="${x1 - x0 + 2 * half}" height="${y1 - y0 + 2 * half}" rx="${half}"/>
+      ${tall ? `<line class="band" x1="0.5" x2="270.5" y1="${Y(y1) - R.rod_band}" y2="${Y(y1) - R.rod_band}"/><line class="band" x1="0.5" x2="270.5" y1="${Y(y0) + R.rod_band}" y2="${Y(y0) + R.rod_band}"/>` : ''}
+      <rect class="part" x="${x0}" y="${Y(y1)}" width="${x1 - x0}" height="${y1 - y0}"/>
+      <text x="${(x0 + x1) / 2}" y="${Y((y0 + y1) / 2) + 5}" text-anchor="middle">${o.printed}</text></g>`;
+  }).join('') : '';
+  v.innerHTML = `<svg class="bed" viewBox="-6 -6 283 292" role="img" aria-label="Top view of the bed with the prints laid out">
+      <defs><clipPath id="bedclip"><rect x="0.5" y="1" width="270" height="270"/></clipPath></defs>
+      <rect class="plate" x="0.5" y="1" width="270" height="270"/>
+      <rect class="probe" x="${R.area[0]}" y="${Y(R.area[3])}" width="${R.area[2] - R.area[0]}" height="${R.area[3] - R.area[1]}"/>
+      ${shapes}
+      <text class="dim" x="135" y="284" text-anchor="middle">FRONT · 270mm</text>
+    </svg>
+    ${platePlan.ok ? `<ol class="notes">${[...objs].sort((a, b) => a.printed - b.printed).map(o => `<li>${esc(o.name)}: ${esc(o.where)}, ${o.size[0]} × ${o.size[1]}mm, ${o.height}mm tall</li>`).join('')}</ol>` : ''}`;
+  $('plateRules').textContent = `The dashed rounded outline is each print's share of the head's ${R.radius}mm reach; two outlines may not overlap. A print taller than the ${R.rod_height}mm gantry rod, and not printed last, keeps the band between its long lines clear of every later print. The inner dashed box is the area the bed mesh probes.` + (R.head_clearance == null ? ' Flat prints keep the full distance too; once you measure how far the lowest part of the head sits above the nozzle tip, they can sit closer.' : '');
+}
+
+// ---------- history tab ----------
+function renderHistory() {
+  const name = (fid) => fid ? (S.filaments[fid]?.name || fid) : 'Printer';
+  const rows = S.prints.map(p => {
+    const t = testById(p.test);
+    let res = p.skipped ? '<span class="pill">Didn\'t print</span>' : '<span class="pill warn">Awaiting a result</span>';
+    if (p.result) {
+      const r = p.result;
+      const reading = Object.entries(r.result).map(([k, v]) => {
+        if (k === 'pick') return esc(p.options.find(o => +o.value === +v)?.label || v);
+        return `${esc(t.result.find(x => x.key === k)?.label || k)}: ${fmt(v)}`;
+      }).join('<br>');
+      res = `${reading}${r.notes ? `<br><span class="note">${esc(r.notes)}</span>` : ''}`;
+    }
+    return `<tr><td class="mono">${when(p.date)}</td><td>${esc(t?.name || p.test)}</td><td>${esc(name(p.filament))}</td><td class="mono">${p.filament ? p.head : 'all'}</td>
+      <td>${res}</td><td>${p.result ? esc(p.result.hood) : ''}</td><td class="mono"><a href="./?file=${encodeURIComponent(p.file)}" target="_blank" rel="noopener">${esc(p.file)}</a></td></tr>`;
+  });
+  const logs = S.log.map(e => {
+    let what = '';
+    if (e.kind === 'firmware') what = `${esc(S.firmware.find(f => f.id === e.item)?.name || e.item)} run logged, hood ${esc(e.hood)}${e.notes ? ': ' + esc(e.notes) : ''}`;
+    else if (e.what === 'value') what = `${esc(name(e.filament))}: ${esc(valLabel(e.key))} set by hand ${e.from ?? 'default'} → ${e.to ?? 'default'}${e.hood ? ', hood ' + esc(e.hood) : ''}${e.notes ? ' (' + esc(e.notes) + ')' : ''}`;
+    else if (e.what === 'heads') what = 'Heads changed: ' + Object.entries(e.to).map(([h, f]) => `${h}: ${esc(name(f) === 'Printer' ? 'empty' : name(f))}`).join(', ');
+    else if (e.what === 'filament') what = `${e.new ? 'Added' : 'Edited'} ${esc(e.fields?.name)}`;
+    return `<tr><td class="mono">${when(e.date)}</td><td colspan="6">${what}</td></tr>`;
+  });
+  $('histTable').innerHTML = `<thead><tr><th>When</th><th>Test</th><th>Filament</th><th>Head</th><th>Result</th><th>Hood</th><th>File</th></tr></thead>
+    <tbody>${rows.join('') || '<tr><td colspan="7" class="note">No prints yet.</td></tr>'}</tbody>
+    ${logs.length ? `<thead><tr><th colspan="7">Other changes</th></tr></thead><tbody>${logs.join('')}</tbody>` : ''}`;
+}
+
+function render() {
+  const scrollY = window.scrollY;
+  renderSide();
+  renderDetail();
+  renderPrinter();
+  renderPlates();
+  renderHistory();
+  const waiting = S.prints.filter(p => !p.result && !p.skipped).length;
+  $('tab-history').innerHTML = 'History' + (waiting ? `<span class="count" title="Prints awaiting a result">${waiting}</span>` : '');
+  window.scrollTo(0, scrollY);
+}
+
+refresh();
+})();
+</script>
+<script>
+/* No orphans (from the yarden-design skill, adapted to pages that redraw themselves). Text: the last two
+   words of every text block are joined with a no-break space, backing up text-wrap: pretty. Tags: if a
+   tag list ends with one tag alone on its row, the nearest tag that fixes it moves to the end. Runs again
+   whenever the page changes, outside the 3D view, the code listing and form controls. */
+(() => {
+  const root = document.querySelector('.app');
+  if (!root) return;
+  const W = /[\p{L}\p{N}]{2,}/u; // a word has two letters or digits in a row, so units (°C) and versions (2.3.1) ride with the word before
+  const skip = 'svg,script,style,.sk-tag,.sk-tape,button,select,option,input,textarea,.stage,.code,.hud,.legend,canvas,.file,.mono,td.mono';
+  function glue(el) {
+    const nodes = [], tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let n; while ((n = tw.nextNode())) if (!n.parentElement.closest(skip)) nodes.push(n);
+    const map = []; let s = '';
+    nodes.forEach((nd) => { for (let i = 0; i < nd.textContent.length; i++) { map.push([nd, i]); s += nd.textContent[i]; } });
+    const toks = []; const re = /\S+/g; let m; while ((m = re.exec(s))) toks.push([m.index, m.index + m[0].length, m[0]]);
+    let words = 0, k = -1;
+    for (let i = toks.length - 1; i >= 0; i--) if (W.test(toks[i][2]) && ++words === 2) { k = i; break; }
+    if (k < 0) return;
+    const fix = new Map();
+    for (let c = toks[k][1]; c < s.length; c++) if (s[c] === ' ') { const [nd, i] = map[c]; (fix.get(nd) || fix.set(nd, []).get(nd)).push(i); }
+    fix.forEach((idx, nd) => { const a = nd.textContent.split(''); idx.forEach((i) => { a[i] = ' '; }); nd.textContent = a.join(''); });
+  }
+  const blocks = () => [...root.querySelectorAll('*')].filter((e) => !e.closest(skip)
+    && [...e.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim())
+    && getComputedStyle(e).display !== 'inline');
+  function tagRows(g) {
+    const kids = [...g.children];
+    const lastRow = () => { const t = [...g.children].map((c) => Math.round(c.getBoundingClientRect().top)), mx = Math.max(...t); return [new Set(t).size, t.filter((x) => x === mx).length]; };
+    const [rows, last] = lastRow();
+    if (rows < 2 || last > 1) return;
+    for (let i = kids.length - 2; i >= 0; i--) { g.appendChild(kids[i]); if (lastRow()[1] > 1) return; kids.forEach((c) => g.appendChild(c)); }
+  }
+  const tags = () => new Set([...root.querySelectorAll('.pill, .sk-tag')].map((t) => t.parentElement)).forEach(tagRows);
+  const opts = { childList: true, subtree: true, characterData: true };
+  let tm;
+  const run = () => { obs.disconnect(); try { blocks().forEach(glue); tags(); } finally { obs.observe(root, opts); } };
+  const obs = new MutationObserver((list) => {
+    if (list.every((r) => (r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest(skip))) return;
+    clearTimeout(tm); tm = setTimeout(run, 150);
+  });
+  run();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(run);
+  let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(tags, 120); });
+})();
+</script>
+</body>
+</html>

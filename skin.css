@@ -1,0 +1,321 @@
+/* Yarden's skin for the U1 viewer and the calibration page, modelled on the job flyer
+   (job.yardenamir.com, studioya/flyer): Garamond at full size on a white, grained page, mono only for
+   small metadata and readouts, rows separated by hand-ruled lines rather than boxes, and the flyer's
+   machine panel (ruler ticks, registration corners, a red LED) for the parts that are controls.
+   The skeleton (layout, components, behaviour) is the pages' own CSS; this file only changes surfaces.
+   Open either page with ?skin=off to see it without this file. */
+
+/* ---------- tokens (design system v2) ---------- */
+:root, :root[data-theme="light"] {
+  --surface: #ffffff; --surface-birch: #f1e9dc; --ink: #262422; --ink-muted: #5f5a52; --on-ink: #ffffff;
+  --rule: #2624222e; --rule-hand: #26242280; --status-laser: #e5322b; --status-warning: #f2c200;
+  --charcoal: #262422; --birch: #f1e9dc; --birch-muted: #bdb4a6;
+
+  --bg: var(--surface); --panel: var(--surface); --muted: var(--ink-muted); --line: var(--rule); --chip: var(--surface-birch);
+  --accent: var(--ink); --accent-ink: var(--on-ink);
+  --ok: var(--ink); --warn: var(--ink); --bad: var(--ink); --note: var(--ink-muted);
+  --stage: var(--charcoal); --stage-ink: var(--birch); --stage-muted: var(--birch-muted);
+  --gl-clear: #262422; --gl-plate: #312e2b; --gl-grid: #5f5a52; --gl-edge: #5f5a52; --gl-front: #c79a5b; --gl-dock: #bdb4a6; --gl-nozzle: #e5322b;
+  --f-display: "EB Garamond", Garamond, "Times New Roman", serif;
+  --f-body: "EB Garamond", Garamond, "Times New Roman", serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .15 0 0 0 0 .14 0 0 0 0 .13 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+  --hand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='4' preserveAspectRatio='none'%3E%3Cpath d='M0 2.1 C60 1.4 110 2.7 170 2 S290 1.3 330 2.3 S380 2.6 400 1.9' fill='none' stroke='%23262422' stroke-opacity='.5' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E");
+  --hand-strong: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='4' preserveAspectRatio='none'%3E%3Cpath d='M0 1.9 C70 2.6 120 1.4 190 2.1 S300 2.7 340 1.8 S385 1.5 400 2.2' fill='none' stroke='%23262422' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");
+  --hatch: repeating-linear-gradient(45deg, #262422 0 2.4px, #4a4642 2.4px 4.8px);
+  --ticks: repeating-linear-gradient(90deg, #262422 0 1px, transparent 1px 40px) 0 0 / 100% 9px no-repeat,
+           repeating-linear-gradient(90deg, #262422 0 1px, transparent 1px 8px) 0 0 / 100% 5px no-repeat;
+  --corners: linear-gradient(#262422, #262422) 0 0 / 8px 1px no-repeat, linear-gradient(#262422, #262422) 0 0 / 1px 8px no-repeat,
+             linear-gradient(#262422, #262422) 100% 100% / 8px 1px no-repeat, linear-gradient(#262422, #262422) 100% 100% / 1px 8px no-repeat;
+  color-scheme: light;
+}
+/* The charcoal theme: the design system's dark values. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --surface: #262422; --surface-birch: #312e2b; --ink: #f1e9dc; --ink-muted: #bdb4a6; --on-ink: #262422;
+    --rule: #f1e9dc33; --rule-hand: #f1e9dc80; --stage: #312e2b; --gl-clear: #312e2b; --gl-plate: #262422;
+    --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .95 0 0 0 0 .91 0 0 0 0 .86 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+    --hand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='4' preserveAspectRatio='none'%3E%3Cpath d='M0 2.1 C60 1.4 110 2.7 170 2 S290 1.3 330 2.3 S380 2.6 400 1.9' fill='none' stroke='%23f1e9dc' stroke-opacity='.5' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E");
+    --hand-strong: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='4' preserveAspectRatio='none'%3E%3Cpath d='M0 1.9 C70 2.6 120 1.4 190 2.1 S300 2.7 340 1.8 S385 1.5 400 2.2' fill='none' stroke='%23f1e9dc' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");
+    --hatch: repeating-linear-gradient(45deg, #f1e9dc 0 2.4px, #bdb4a6 2.4px 4.8px);
+    --ticks: repeating-linear-gradient(90deg, #f1e9dc 0 1px, transparent 1px 40px) 0 0 / 100% 9px no-repeat,
+             repeating-linear-gradient(90deg, #f1e9dc 0 1px, transparent 1px 8px) 0 0 / 100% 5px no-repeat;
+    --corners: linear-gradient(#f1e9dc, #f1e9dc) 0 0 / 8px 1px no-repeat, linear-gradient(#f1e9dc, #f1e9dc) 0 0 / 1px 8px no-repeat,
+               linear-gradient(#f1e9dc, #f1e9dc) 100% 100% / 8px 1px no-repeat, linear-gradient(#f1e9dc, #f1e9dc) 100% 100% / 1px 8px no-repeat;
+    color-scheme: dark;
+  }
+}
+
+/* ---------- page and type: Garamond at full size ---------- */
+body { background-color: var(--surface); background-image: var(--grain); font: 17px/1.5 var(--f-body); color: var(--ink); }
+.app { gap: 18px; padding-top: 22px; }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 500; text-wrap: balance; }
+.brand h1 { font: 500 30px/1.1 var(--f-display); letter-spacing: -.005em; }
+.brand .sub { font: 13px/1.5 var(--f-mono); color: var(--ink-muted); margin-top: 4px; }
+.brand { gap: 14px; align-items: flex-start; }
+p, li, .status, .note { text-wrap: pretty; }
+.note, .check p, .tool .meta, .objlist, .head .meta, .fhead p, .filehead p, dialog.send .hint { font-size: 15px; color: var(--ink-muted); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+a, .check a, .linkbtn { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.linkbtn { font: inherit; font-size: 15px; }
+
+/* the mark: "U1" as a tape label */
+.mark { display: inline-block; background: var(--ink); color: var(--on-ink); font: 700 13px/1 var(--f-mono); letter-spacing: .01em;
+  padding: 6px 9px 5px; border-radius: 0; transform: rotate(-.6deg); margin-top: 6px; }
+
+/* ---------- section labels: tape ---------- */
+.panel h3, .card h2 {
+  display: inline-block; align-self: flex-start; background: var(--ink); color: var(--on-ink);
+  font: 700 13px/1 var(--f-mono); text-transform: uppercase; letter-spacing: .01em; padding: 6px 9px 5px; transform: rotate(-.6deg); margin: 6px 0 2px; }
+.panel h3:nth-of-type(even), .card h2:nth-of-type(even) { transform: rotate(.5deg); }
+/* the small labels inside a control read as engraved machine labels */
+.rail .lbl { font: 700 11px/1 var(--f-mono); letter-spacing: .08em; color: var(--ink); }
+.legend h4 { font: 700 11px/1 var(--f-mono); letter-spacing: .08em; color: var(--birch); text-transform: uppercase; }
+
+/* ---------- surfaces: no boxes, just space and ruled lines ---------- */
+.card, .side { background: transparent; border: 0; border-radius: 0; padding: 4px 0; box-shadow: none; }
+.grid, .work { gap: 40px; }
+.side { background: var(--hand-strong) left top / 100% 4px no-repeat; padding-top: 6px; }
+.panel { padding: 18px 0 24px; gap: 18px; }
+.tool, .code, .thumb, .stack, .sw, .legend .sw, .tool .chip { border-radius: 0; }
+.tool { border: 0; padding: 12px 0 14px; background: var(--hand) left bottom / 100% 4px no-repeat; }
+
+/* the flyer's machine panel: white, ink border, ruler ticks on top, registration corners */
+.box, .rail, dialog.send {
+  position: relative; border: 1px solid var(--ink); border-radius: 0; background: var(--surface); box-shadow: 0 8px 22px rgba(38, 36, 34, .10); }
+.box { padding: 22px 16px 16px; }
+.rail { padding: 20px 14px 12px; }
+.box::before, .rail::before, dialog.send::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 9px; background: var(--ticks); opacity: .55; pointer-events: none; }
+.box::after, .rail::after { content: ""; position: absolute; inset: 14px 4px 4px 4px; background: var(--corners); pointer-events: none; }
+dialog.send { padding: 26px 22px 20px; }
+
+/* ---------- rows: hand-ruled lines ---------- */
+.seq > li, td, .cmds td, .tabs { border-top: 0; border-bottom: 0; }
+.seq > li { padding: 16px 0; }
+.seq > li + li { background: var(--hand) left top / 100% 4px no-repeat; }
+td, .cmds td { background: var(--hand) left bottom / 100% 4px no-repeat; padding: 9px 8px; }
+th { font: 400 12px/1.3 var(--f-mono); text-transform: none; letter-spacing: 0; color: var(--ink-muted); border-bottom: 0; background: var(--hand-strong) left bottom / 100% 4px no-repeat; }
+.tabs { background: var(--hand) left bottom / 100% 4px no-repeat; gap: 6px; }
+.tabs button { font: 400 18px/1.2 var(--f-body); color: var(--ink-muted); padding: 10px 12px; white-space: nowrap; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom: 2px solid var(--ink); }
+
+/* ---------- buttons: Garamond, ink ---------- */
+.btn { border-radius: 0; border: 1px solid var(--ink); background: transparent; color: var(--ink); font: 400 17px/1.2 var(--f-body); padding: 9px 16px; min-height: 40px; }
+.btn:hover { border-color: var(--ink); background: var(--surface-birch); }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: var(--on-ink); font-weight: 500; }
+.btn.primary:hover { background: var(--hatch); filter: none; }
+.btn.small { font-size: 15px; padding: 5px 12px; min-height: 32px; }
+@media (max-width: 380px) { .btn { font-size: min(17px, 4.6vw); } }
+
+/* ---------- tags: hang tags in Garamond ---------- */
+.pill, .checksum .pill {
+  position: relative; border: 1px solid var(--ink); border-radius: 0; background: var(--surface); color: var(--ink);
+  font: 400 15px/1.2 var(--f-body); padding: 4px 11px 4px 22px; letter-spacing: 0; }
+.pill::before { content: ""; position: absolute; left: 8px; top: 50%; width: 6px; height: 6px; margin-top: -3px;
+  border-radius: 50%; border: 1px solid var(--ink); background: var(--surface); }
+.pill.ok, .pill.note, .pill.error, .pill.warn { background: var(--surface); color: var(--ink); }
+
+/* ---------- machine status: the red LED and the warning label ---------- */
+@keyframes ledblink { 50% { opacity: .25 } }
+.pill.error::before, .pill.warn::before, .count::before, .check.error .sev::before, .check.warn .sev::before,
+.msg.bad::before, dialog.send .status.bad::before, .num.wait::after {
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; border: 0;
+  background: var(--status-laser); box-shadow: 0 0 0 3px rgba(229, 50, 43, .18); }
+.pill.warn::before { background: var(--status-warning); box-shadow: 0 0 0 3px rgba(242, 194, 0, .25); }
+.pill.error::before, .pill.warn::before { left: 7px; margin-top: -4px; }
+/* counts in tabs: an LED and a number, like a panel indicator */
+.count { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0; margin-left: 8px;
+  border-radius: 0; background: transparent !important; color: var(--ink) !important; font: 500 12px/1 var(--f-mono); }
+.count::before { width: 7px; height: 7px; animation: ledblink 1.4s steps(2, jump-none) infinite; }
+.count:not(.bad):not(.warn):not([title])::before { background: var(--ink-muted); box-shadow: none; animation: none; }
+.count.warn::before { background: var(--status-warning); box-shadow: 0 0 0 3px rgba(242, 194, 0, .25); }
+@media (prefers-reduced-motion: reduce) { .count::before, .num.wait::after { animation: none; } }
+
+/* ---------- the viewer's checks: ruled entries ---------- */
+.check { border: 0; border-radius: 0; padding: 14px 0 16px; background: var(--hand) left bottom / 100% 4px no-repeat; gap: 6px; }
+.check::before { display: none; }
+.check .t { font: 500 18px/1.25 var(--f-display); }
+.check .t .sev { display: inline-flex; align-items: center; gap: 7px; font: 500 11px/1 var(--f-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); }
+.check.error .sev, .check.warn .sev { color: var(--ink); }
+.check.warn .sev::before { background: var(--status-warning); box-shadow: 0 0 0 3px rgba(242, 194, 0, .25); }
+.cmds .unk { color: var(--ink); text-decoration: underline wavy var(--status-laser) 1px; text-underline-offset: 3px; }
+
+/* ---------- messages ---------- */
+.msg, dialog.send .status { border-radius: 0; border: 0; color: var(--ink); padding: 10px 0 0; font-size: 16px;
+  background: var(--hand) left top / 100% 4px no-repeat; }
+.msg.bad, dialog.send .status.bad, .err { color: var(--ink); }
+.msg.bad::before, dialog.send .status.bad::before { margin-right: 9px; vertical-align: 1px; }
+/* a warning is a warning label: yellow, with the striped edge */
+.msg.warn, dialog.send .status.warn { color: #262422; padding: 10px 12px 14px;
+  background: repeating-linear-gradient(-45deg, #f2c200 0 8px, #262422 8px 16px) left bottom / 100% 5px no-repeat, #f2c200; }
+.msg.warn a, .check.warn a { color: #262422; }
+fieldset.hood.missing { border-color: var(--ink); }
+fieldset.hood.missing legend::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px;
+  background: var(--status-laser); box-shadow: 0 0 0 3px rgba(229, 50, 43, .18); }
+
+/* ---------- form controls ---------- */
+.field > span, fieldset legend { font: 500 15px/1.3 var(--f-body); }
+.field > small { font-size: 13px; }
+.field input, .field select, .field textarea, dialog.send input[type="text"], dialog.send input[type="password"] {
+  border: 1px solid var(--rule-hand); border-radius: 2px; background: var(--surface); font: 16px/1.3 var(--f-body); padding: 7px 10px; }
+.field input[type="number"], .field input.mono, dialog.send input[type="text"], dialog.send input[type="password"] { font: 14px/1.3 var(--f-mono); }
+fieldset.hood, fieldset.slot { border: 1px solid var(--rule-hand); border-radius: 0; }
+fieldset.hood label { font-size: 16px; }
+fieldset.hood input, fieldset.slot input, dialog.send label.tick input { accent-color: var(--ink); }
+
+/* ---------- calibration page ---------- */
+.heads, .others { gap: 0; }
+.head { border: 0; border-radius: 0; background: var(--hand) left bottom / 100% 4px no-repeat; padding: 12px 6px 14px; }
+.head .nm { font: 500 18px/1.25 var(--f-display); }
+.head .n, .others .n { font: 400 12px var(--f-mono); color: var(--ink-muted); }
+.head[aria-current="true"] { background: var(--hand) left bottom / 100% 4px no-repeat, var(--surface-birch); }
+.head[aria-current="true"] .nm::before { content: "▸ "; }
+.sw { border: 1px solid var(--rule-hand); }
+.prog { border-radius: 0; background: transparent; height: 2px; margin-top: 4px; } /* only the done part shows, so it doesn't read as a second rule */
+.prog i { background: var(--ink); }
+.fhead h3 { font: 500 30px/1.1 var(--f-display); }
+.fhead .sw { width: 38px; height: 38px; }
+.kv { gap: 14px 22px; }
+.kv dt { font: 400 14px/1.3 var(--f-body); color: var(--ink-muted); }
+.kv dd { font: 500 17px/1.3 var(--f-mono); font-variant-numeric: lining-nums tabular-nums; }
+.kv dd small { font: 400 13px/1.4 var(--f-body); color: var(--ink-muted); }
+.kv dd small.def { font-style: italic; }
+.num { border-radius: 0; background: transparent; border: 0; width: auto; min-width: 26px; height: auto; font: 500 15px/1.2 var(--f-mono); text-align: left; padding-top: 3px; color: var(--ink); }
+.num.done, .num.wait { background: transparent; color: var(--ink); }
+.num.done::after { content: " ✓"; }
+.num.wait::after { margin-left: 6px; vertical-align: 2px; animation: ledblink 1.4s steps(2, jump-none) infinite; }
+.tname { font: 500 20px/1.25 var(--f-display); }
+.status { font-size: 15px; }
+.status b { font: 500 14px var(--f-mono); }
+.file { font: 13px/1.4 var(--f-mono); }
+.notes { font-size: 16px; }
+table { font-size: 16px; }
+td.mono { font-size: 12px; }
+svg.bed .plate { fill: transparent; stroke: var(--ink); stroke-width: 1; }
+svg.bed .probe, svg.bed .reach { stroke: var(--ink-muted); }
+svg.bed .band { stroke: var(--status-laser); stroke-width: .7; stroke-dasharray: 8 3 1.5 3; }
+svg.bed .part { fill: var(--surface-birch); stroke: var(--ink); }
+svg.bed text { font: 500 13px var(--f-mono); }
+
+/* ---------- the viewer ---------- */
+.stage { border-radius: 0; }
+.seg, .legend, .hud { background: rgba(38, 36, 34, .9); border: 1px solid rgba(241, 233, 220, .25); border-radius: 0; }
+.seg button, .seg label, .seg select { font: 400 12.5px var(--f-mono); color: var(--birch); white-space: nowrap; }
+.seg button[aria-pressed="true"] { background: var(--birch); color: var(--charcoal); }
+.seg input[type="checkbox"] { accent-color: var(--birch); }
+.legend .li { font: 12px/1.4 var(--f-mono); }
+.hud { font-family: var(--f-mono); }
+.hud b { color: var(--birch); }
+.banner { background: rgba(38, 36, 34, .9); border: 1px solid var(--birch); color: var(--birch); border-radius: 0; font-family: var(--f-mono); }
+.drop { border: 1px dashed var(--birch); border-radius: 0; font: 500 22px var(--f-display); }
+.loading .err { color: var(--birch); }
+.loading .prog, .loading .prog i { border-radius: 0; }
+.loading .prog i { background: var(--birch); }
+dialog.send .prog { border-radius: 0; background: var(--rule); }
+dialog.send .prog i { background: var(--ink); }
+.rail .read { font: 13px var(--f-mono); font-variant-numeric: lining-nums tabular-nums; }
+.dual input::-webkit-slider-thumb { border-radius: 0; background: var(--ink); border-color: var(--surface); }
+.dual input::-moz-range-thumb { border-radius: 0; background: var(--ink); border-color: var(--surface); }
+.dual .track, .dual .fill { border-radius: 0; }
+.mv { accent-color: var(--ink); }
+.filehead .name { font: 500 20px/1.25 var(--f-display); }
+.code { border: 1px solid var(--rule-hand); background: var(--surface); }
+.code .ln.cur { background: var(--surface-birch); box-shadow: inset 2px 0 0 var(--ink); }
+.code .tk { color: var(--ink); }
+.tool .nm { font: 500 18px var(--f-display); }
+.tool dd { font-variant-numeric: lining-nums tabular-nums; }
+dialog.send::backdrop { background: rgba(38, 36, 34, .45); }
+dialog.send h2 { font: 500 26px/1.15 var(--f-display); }
+dialog.send .filebox { font: 13px var(--f-mono); }
+dialog.send label.tick { font-size: 16px; }
+
+/* ======================================================================================
+   A tool, not a published page: comfort leads (Yarden, 2026-12-01). The look above stays;
+   these rules tune it for long use: calmer sizes, lining figures for data, straight rules
+   where you scan a table, nothing blinking, light forms, and clear hover states.
+   ====================================================================================== */
+body { font-size: 16px; line-height: 1.45; }
+.app { font-variant-numeric: lining-nums; }
+.brand h1 { font-size: 26px; }
+.tabs button { font-size: 16px; padding: 8px 10px; }
+.note, .check p, .tool .meta, .objlist, .head .meta, .fhead p, .filehead p, dialog.send .hint, .status { font-size: 14.5px; }
+.btn { font-size: 15.5px; padding: 7px 14px; min-height: 36px; }
+.btn.small { font-size: 14px; padding: 4px 10px; min-height: 30px; }
+.grid, .work { gap: 32px; }
+.panel { padding: 14px 0 20px; gap: 14px; }
+.fhead h3 { font-size: 26px; }
+.head .nm { font-size: 17px; }
+.head { padding: 10px 6px 12px; cursor: pointer; }
+.head:hover { background: var(--hand) left bottom / 100% 4px no-repeat, var(--surface-birch); }
+.tname { font-size: 18px; }
+.seq > li { padding: 12px 0; }
+.check .t { font-size: 16.5px; }
+.check { padding: 12px 0 14px; }
+.kv dd { font-size: 16px; }
+.filehead .name, .tool .nm { font-size: 18px; }
+.notes, table { font-size: 15px; }
+
+/* tables are for scanning: straight hairlines */
+td, .cmds td { background: none; border-bottom: 1px solid var(--rule); padding: 7px 8px; }
+th { background: none; border-bottom: 1px solid var(--ink); }
+
+/* steady status: the LED is on while the state lasts, it doesn't blink */
+.count::before, .num.wait::after { animation: none; }
+
+/* repeated forms are plain outlined boxes; the full machine panel stays on the scrubber and the dialog */
+.box { border: 1px solid var(--rule-hand); box-shadow: none; padding: 16px; }
+.box::before, .box::after { content: none; }
+.rail { box-shadow: none; }
+
+/* ======================================================================================
+   Tones for readability, from the design system only: birch (surface-birch) groups things,
+   muted marks what's secondary or still a default, and the filaments' own colours identify
+   heads ("colour comes from the work"). Oak and terracotta stay material, never interface.
+   ====================================================================================== */
+/* calibration: the heads sidebar is a birch panel; the selected head lifts out as a white card */
+#filaments aside.card, #printer aside.card, #plates aside.card { background: var(--surface-birch); padding: 14px 14px 18px; }
+.head:hover { background: var(--hand) left bottom / 100% 4px no-repeat, var(--surface); }
+.head[aria-current="true"] { background: var(--surface); box-shadow: inset 0 0 0 1px var(--ink); }
+.head[aria-current="true"] .nm::before { content: none; }
+.head .sw { width: 20px; height: 20px; }
+.fhead .sw { width: 44px; height: 44px; }
+.sw { border-color: var(--ink); }
+
+/* values: a birch block; calibrated values in ink, defaults stepped back to muted */
+#detail .kv { background: var(--surface-birch); padding: 14px 16px; }
+.kv dd:has(small.def) { color: var(--ink-muted); font-weight: 400; }
+.kv dd:not(:has(small.def)) small { color: var(--ink); }
+
+/* forms you fill in sit on birch, with white fields */
+.box { background: var(--surface-birch); border-color: transparent; }
+.box fieldset.hood, .box fieldset.slot { background: var(--surface); }
+
+/* tables: a birch header and birch stripes on every other row */
+th { background: var(--surface-birch); border-bottom: 1px solid var(--ink); }
+tbody tr:nth-child(even) td, .cmds tr:nth-child(even) td { background: color-mix(in srgb, var(--surface-birch) 55%, var(--surface)); }
+
+/* the calibration sequence: what's done reads in ink, what's not yet run steps back */
+.seq > li .status { color: var(--ink-muted); }
+.seq .num:not(.done):not(.wait) { color: var(--ink-muted); }
+
+/* viewer: the side panel's tab bar and the tool cards on birch, each tool's chip in its filament colour */
+.side .tabs { background: var(--hand) left bottom / 100% 4px no-repeat, var(--surface-birch); }
+.tool { background: var(--surface-birch); padding: 12px 12px 14px; margin-bottom: 8px; }
+.tool .chip { border: 1px solid var(--ink); }
+.check .t .sev { color: var(--ink-muted); }
+.check.error .t, .check.warn .t { color: var(--ink); }
+.check.ok .t { color: var(--ink-muted); font-weight: 400; }
+.code .cm { color: var(--ink-muted); font-style: italic; }
+.code .ln > span:first-child { background: var(--surface-birch); color: var(--ink-muted); }
+
+/* filament colours and dragging between heads */
+.head .grip { color: var(--ink-muted); }
+.head.empty { border: 1px dashed var(--rule-hand); background: transparent; }
+.drag-ghost { background: var(--surface); box-shadow: 0 10px 26px rgba(38, 36, 34, .22), inset 0 0 0 1px var(--ink); }
+.drop-over { outline: 2px dashed var(--ink); outline-offset: 2px; background: var(--surface) !important; }
+fieldset.colours { border: 1px solid var(--rule-hand); border-radius: 0; background: var(--surface); }
+.chipc { border-radius: 0; border-color: var(--rule-hand); background: var(--surface); font: 15px/1.2 var(--f-body); }
+.chipc .dot { border-radius: 0; border-color: var(--ink); }
+.chipc[aria-checked="true"], .chipc.custom.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); background: var(--surface-birch); }
+.idline code { font: 500 13px var(--f-mono); }
+.idline .err::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--status-laser); box-shadow: 0 0 0 3px rgba(229, 50, 43, .18); }
