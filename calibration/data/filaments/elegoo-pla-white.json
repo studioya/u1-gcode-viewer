@@ -4,6 +4,8 @@
   "created": "2026-12-01T10:03:37",
   "name": "Elegoo PLA White",
   "brand": "Elegoo",
-  "colour": "#F2F2F2",
-  "material": "PLA"
+  "colour": "#F4F4F1",
+  "material": "PLA",
+  "colour_name": "White",
+  "notes": ""
 }

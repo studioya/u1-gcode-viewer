@@ -28,22 +28,47 @@ def around(center, half, step, lo=None, hi=None):
 
 
 # ---------------------------------------------------------------- temperature tower
+# OrcaSlicer's own tower, sliced by Snapmaker Orca (see orca.py). Its blocks carry their temperatures,
+# embossed 5C apart, so the range snaps to multiples of 5.
 def temp_options(p):
-    temps = seq(p["start"], p["end"], p["step"])
-    return [{"value": t, "label": f"Segment {i + 1} from the bottom: {t:g}°C"} for i, t in enumerate(temps)]
+    if "segment_height" in p:  # a print of the first, retired tower: plain segments, no labels
+        temps = seq(p["start"], p["end"], p["step"])
+        return [{"value": t, "label": f"Segment {i + 1} from the bottom (old tower): {t:g}°C"} for i, t in enumerate(temps)]
+    from . import orca
+    temps = orca.tower_blocks(p["start"], p["end"])
+    n = len(temps)
+    nth = lambda k: f"{k}{'th' if 10 <= k % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(k % 10, 'th')}"
+    return [{"value": t, "label": f"Block embossed {t} ({'bottom' if i == 0 else 'top' if i == n - 1 else nth(i + 1) + ' from the bottom'})"}
+            for i, t in enumerate(temps)]
 
 
 def temp_suggest(fil, ctx):
-    hi, lo, step = ctx["mat"]["ranges"]["temp"]
-    if ctx["known"].get("nozzle_temp"):  # already calibrated: a tighter sweep around it
-        hi, lo = ctx["known"]["nozzle_temp"] + 10, ctx["known"]["nozzle_temp"] - 10
-    elif ctx["peers"].get("nozzle_temp"):
-        c = ctx["peers"]["nozzle_temp"]
-        hi, lo = c + 15, c - 15
-    return {"start": hi, "end": lo, "step": step, "segment_height": 7}
+    hi, lo, _ = ctx["mat"]["ranges"]["temp"]
+    c = ctx["known"].get("nozzle_temp") or ctx["peers"].get("nozzle_temp")
+    if c:  # calibrated before: centre the range on it (the research: re-run with the best in the middle)
+        span = 10 if ctx["known"].get("nozzle_temp") else 15
+        hi, lo = c + span, c - span
+    snap = lambda t: int(round(t / 5) * 5)
+    return {"start": snap(hi), "end": snap(lo)}
 
 
-def temp_gen(p, ctx):
+def temp_orca(p, ctx):
+    """One trusted tower on ctx's head, through Snapmaker Orca."""
+    from . import orca
+    fil = ctx["fil"]
+    slots = [ctx["slot_fils"][h] for h in range(4)] if ctx.get("slot_fils") else [None] * 4
+    slots[ctx["head"] - 1] = fil
+    temps = orca.tower_blocks(p["start"], p["end"])
+    job = f"Temperature tower {temps[0]}-{temps[-1]}C, {fil['name']}, head {ctx['head']}"
+    try:
+        return orca.temperature_towers([{"head": ctx["head"], "start": p["start"], "end": p["end"], "fil": fil}], slots, job)
+    except orca.OrcaError as e:
+        raise ValueError(str(e))
+
+
+def temp_gen_retired(p, ctx):
+    """The first, self-made tower (one 45° overhang per segment). Retired: PLA prints it cleanly at every
+    temperature, so it can't tell them apart. Kept only so old history entries still describe what printed."""
     X0, Y0 = ctx.get("center", (CX, CY))
     fil = dict(ctx["fil"])
     temps = seq(p["start"], p["end"], p["step"])
@@ -468,11 +493,14 @@ def num(key, label, unit="", step=None, help=None):
 
 TESTS = [
     {"id": "temp_tower", "name": "Temperature tower", "scope": "filament", "order": 1,
-     "purpose": "Finds the nozzle temperature that gives clean overhangs, little stringing and strong layers.",
-     "params": [num("start", "Bottom segment", "°C", 5), num("end", "Top segment", "°C", 5),
-                num("step", "Step", "°C", 1), num("segment_height", "Segment height", "mm", 1)],
-     "result": [{"key": "pick", "label": "Best segment", "type": "pick"}],
-     "sets": "nozzle_temp", "options": temp_options, "suggest": temp_suggest, "gen": temp_gen},
+     "purpose": "OrcaSlicer's own temperature tower: each 10mm block has 30°, 45° and 60° overhangs, two bridges, "
+                "a stringing cone and its temperature embossed. Look at it, then snap the blocks.",
+     "params": [num("start", "Bottom block (hottest)", "°C", 5), num("end", "Top block (coolest)", "°C", 5)],
+     "result": [{"key": "looks", "label": "Best-looking block (overhangs, bridges, strings)", "type": "pick", "optional": True},
+                {"key": "strongest", "label": "Strongest block when snapped with pliers", "type": "pick", "optional": True},
+                {"key": "pick", "label": "Temperature to use: usually the hottest block that still looks clean",
+                 "type": "pick"}],
+     "sets": "nozzle_temp", "options": temp_options, "suggest": temp_suggest, "gen": temp_orca, "engine": "orca"},
     {"id": "flow", "name": "Flow ratio", "scope": "filament", "order": 2,
      "purpose": "Sets how much plastic comes out per mm, so tops close without ridges or gaps.",
      "params": [num("start", "First pad", "", 0.01), num("end", "Last pad", "", 0.01), num("step", "Step", "", 0.005)],

@@ -3,12 +3,15 @@ returns plain JSON-able objects; errors raise ApiError with a message meant for 
 """
 import os
 import re
+import uuid
 
 from . import store
 from .materials import COLOURS, MATERIALS, VALUE_LABELS, material
 from .tests import BY_ID, FIRMWARE, TESTS, public
 
 HOODS = ("open", "closed")
+# Materials that can share a plate: the same bed temperature and chamber (ABS and ASA: 100°C, warm and closed).
+PLATE_GROUPS = ({"PLA"}, {"PETG"}, {"ABS", "ASA"})
 
 
 class ApiError(Exception):
@@ -41,6 +44,9 @@ def _ctx(t, fil, head):
     if fil:
         eff = store.effective(fil)
         ctx.update(fil=eff, known=store.known(fil), peers=store.peers(fil), bed=eff["bed_temp"])
+    # every head's filament, for prints sliced by Snapmaker Orca (it wants a filament in each slot)
+    ctx["slot_fils"] = [store.effective(store.filament(heads[str(h)])) if heads.get(str(h)) else None
+                        for h in range(1, 5)]
     if t["scope"] == "printer":
         hf = {}
         for h, fid in heads.items():
@@ -129,8 +135,9 @@ def set_jobs_dir(path):
     JOBS_DIR = path
 
 
-def _build(tid, fid=None, head=None, params=None, center=None):
-    """Check a request and draw its G-code. Returns (test, filament, head, params, ctx, gcode)."""
+def _build(tid, fid=None, head=None, params=None, center=None, draw=True):
+    """Check a request and draw its G-code. Returns (test, filament, head, params, ctx, gcode).
+    With draw=False only checks it (gcode is None)."""
     t = _test(tid)
     fil = _fil(fid) if t["scope"] == "filament" else None
     if fil and head is None:
@@ -152,6 +159,11 @@ def _build(tid, fid=None, head=None, params=None, center=None):
     for key in ("step", "band_height", "segment_height"):
         if key in p and p[key] <= 0:
             raise ApiError("Steps and heights must be more than 0.")
+    if t.get("engine") == "orca":
+        try:
+            options(tid, p)  # the range must lie on the tower's embossed labels
+        except ValueError as e:
+            raise ApiError(str(e))
     if "start" in p and "step" in p and abs(p["end"] - p["start"]) / p["step"] > 40:
         raise ApiError("That's more than 40 steps. Narrow the range or take bigger steps.")
     ctx = _ctx(t, fil, head)
@@ -159,7 +171,12 @@ def _build(tid, fid=None, head=None, params=None, center=None):
         ctx["center"] = center
     if t["scope"] == "printer" and len(ctx["heads_fil"]) < 2:
         raise ApiError("Load filaments in at least two heads (head 1 and the heads to check) first.")
-    g = t["gen"](p, ctx)
+    if not draw:
+        return t, fil, head, p, ctx, None
+    try:
+        g = t["gen"](p, ctx)
+    except ValueError as e:  # e.g. Snapmaker Orca missing, or it refused to slice
+        raise ApiError(str(e))
     return t, fil, head, p, ctx, g
 
 
@@ -186,7 +203,7 @@ def generate(tid, fid=None, head=None, params=None):
     g.label(f"{tid}_h{head}" if fil else tid)
     name = _write(f"cal_{tid}_{fil['id']}_h{head}" if fil else f"cal_{tid}", g.text())
     entry = store.append({"kind": "print", "test": tid, "filament": fil["id"] if fil else None, "head": head,
-                          "params": p, "file": name, "notes": g.notes,
+                          "params": p, "file": name, "notes": g.notes, "engine": t.get("engine", "u1cal"),
                           "values_used": {k: ctx["fil"][k] for k in USED_KEYS} if fil else None,
                           "layers": g.layers, "swaps": g.swaps})
     return {"entry": entry, "file": name, "options": options(tid, p)}
@@ -201,12 +218,25 @@ def _plate_items(jobs):
         t = _test(j.get("test"))
         if t["scope"] != "filament":
             raise ApiError(f"{t['name']} prints with every head at once, so it can't share a plate.")
-        b = _build(j["test"], j.get("filament"), j.get("head"), j.get("params"))
-        g = b[5]
-        cx, cy = b[4].get("center", (135.0, 150.0))
-        items.append({"rel": (g.bbox[0] - cx, g.bbox[1] - cy, g.bbox[2] - cx, g.bbox[3] - cy),
-                      "height": g.max_z, "name": f"{t['name']}, {b[1]['name']}, head {b[2]}"})
+        if t.get("engine") == "orca":
+            from . import orca
+            b = _build(j["test"], j.get("filament"), j.get("head"), j.get("params"), draw=False)
+            rel, height = orca.tower_footprint(b[3]["start"], b[3]["end"])
+        else:
+            b = _build(j["test"], j.get("filament"), j.get("head"), j.get("params"))
+            g = b[5]
+            cx, cy = b[4].get("center", (135.0, 150.0))
+            rel, height = (g.bbox[0] - cx, g.bbox[1] - cy, g.bbox[2] - cx, g.bbox[3] - cy), g.max_z
+        items.append({"rel": rel, "height": height, "name": f"{t['name']}, {b[1]['name']}, head {b[2]}"})
         built.append(b)
+    engines = {b[0].get("engine", "u1cal") for b in built}
+    if len(engines) > 1:
+        raise ApiError("Temperature towers are sliced by Snapmaker Orca, so for now they share a plate only with "
+                       "other temperature towers.")
+    mats = {b[1]["material"].upper() for b in built}
+    if not any(mats <= g for g in PLATE_GROUPS):
+        raise ApiError(", ".join(sorted(mats)) + " can't share a plate: they want different bed temperatures or "
+                       "chambers. A plate holds one material, or ABS and ASA together.")
     beds = [b[4]["fil"]["bed_temp"] for b in built]
     if max(beds) - min(beds) > 10:
         raise ApiError("These filaments want different bed temperatures (" + ", ".join(f"{x:g}°C" for x in beds)
@@ -247,6 +277,8 @@ def generate_plate(jobs):
     r = plan_plate(jobs)
     if not r["ok"]:
         raise ApiError("These don't fit on one plate printed object by object. " + " ".join(r["reasons"]))
+    if all(_test(j["test"]).get("engine") == "orca" for j in jobs):
+        return _generate_orca_plate(jobs, r)
     built = []
     for k, i in enumerate(r["order"]):
         j = jobs[i]
@@ -265,7 +297,7 @@ def generate_plate(jobs):
     master = plate.compose(f"Calibration plate, {len(built)} prints, {mats.upper()}", [b[6] for b in built],
                            heads_fil, bed, chamber, notes)
     name = _write(f"cal_plate_{mats}", master.text())
-    plate_id = store.now().replace(":", "").replace("-", "")
+    plate_id = store.now().replace(":", "").replace("-", "") + "-" + uuid.uuid4().hex[:4]  # unique even within a second
     out = []
     for k, (i, t, fil, head, p, ctx, g) in enumerate(built):
         out.append(store.append({
@@ -275,6 +307,37 @@ def generate_plate(jobs):
             "plate": {"id": plate_id, "object": k + 1, "of": len(built), "where": r["objects"][i]["where"],
                       "center": r["centers"][i]}}))
     return {"file": name, "entries": out, "plan": r, "swaps": master.swaps, "layers": master.layers}
+
+
+def _generate_orca_plate(jobs, r):
+    """Several trusted temperature towers, placed by the planner and sliced by Snapmaker Orca object by object."""
+    from . import orca
+    built = []
+    for i in r["order"]:
+        j = jobs[i]
+        built.append((i,) + _build(j["test"], j.get("filament"), j.get("head"), j.get("params"), draw=False)[:5])
+    towers = [{"head": head, "start": p["start"], "end": p["end"], "fil": ctx["fil"], "center": tuple(r["centers"][i])}
+              for i, t, fil, head, p, ctx in built]
+    slots = list(built[0][5]["slot_fils"])
+    for i, t, fil, head, p, ctx in built:
+        slots[head - 1] = ctx["fil"]
+    mats = "-".join(sorted({b[2]["material"].lower() for b in built}))
+    try:
+        g = orca.temperature_towers(towers, slots, f"Calibration plate, {len(built)} temperature towers, {mats.upper()}")
+    except orca.OrcaError as e:
+        raise ApiError(str(e))
+    name = _write(f"cal_plate_{mats}", g.text())
+    plate_id = store.now().replace(":", "").replace("-", "") + "-" + uuid.uuid4().hex[:4]
+    out = []
+    for k, (i, t, fil, head, p, ctx) in enumerate(built):
+        out.append(store.append({
+            "kind": "print", "test": t["id"], "filament": fil["id"], "head": head, "params": p, "file": name,
+            "engine": "orca", "notes": [f"Object {k + 1} of {len(built)} on the plate, {r['objects'][i]['where']}."]
+            + [n for n in g.notes if n.startswith(f"Head {head},")] + g.notes[len(built):],
+            "values_used": {kk: ctx["fil"][kk] for kk in USED_KEYS}, "layers": g.layers, "swaps": g.swaps,
+            "plate": {"id": plate_id, "object": k + 1, "of": len(built), "where": r["objects"][i]["where"],
+                      "center": r["centers"][i]}}))
+    return {"file": name, "entries": out, "plan": r, "swaps": g.swaps, "layers": g.layers}
 
 
 def record(print_id, result, hood, notes="", apply=True):

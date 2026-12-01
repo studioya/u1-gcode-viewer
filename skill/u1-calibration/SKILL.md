@@ -28,6 +28,8 @@ python -m u1cal value <filament id> <key> <value> --hood open|closed --notes "wh
 python -m u1cal plate <test>:<filament>[:<head>] ... [--plan]  # up to 4 prints of one material, printed object by object
 ```
 
+The temperature tower is OrcaSlicer's own model, sliced by the installed Snapmaker Orca (`orca.py`); its blocks are embossed with their temperatures in 5°C steps, so ranges snap to multiples of 5 between 170 and 350. Its result takes `looks` (best-looking block), `strongest` (strongest when snapped) and `pick` (the temperature to use, usually the hottest block that still looks clean). Temperature towers share a plate only with other temperature towers.
+
 Tests, in the order to run them per filament: `temp_tower`, `flow`, `pressure_advance`, `retraction`, `max_flow`, `cooling`, `dimensions`. Printer-level: `head_alignment` (needs filament in at least two heads, ideally contrasting colours against head 1).
 
 `generate` writes the file into the U1 jobs folder and returns its name. Then **open it in the viewer with the open-u1-viewer skill**, as with any G-code. Never send it to the printer unless Yarden asks.

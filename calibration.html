@@ -704,25 +704,33 @@ let plate = null;          // {material, slots: [{filament, head, test}]}
 let platePlan = null;      // the last layout the server worked out
 const nextTest = (fid) => filTests().find(t => !S.filaments[fid].done[t.id])?.id || filTests()[0].id;
 
-function defaultPlate(material) {
+// Materials that can share a plate: the same bed temperature and the same chamber.
+// ABS and ASA both want a 100°C bed and a warm, closed enclosure; PLA and PETG each print alone.
+const PLATE_GROUPS = [['PLA'], ['PETG'], ['ABS', 'ASA']];
+const groupOf = (m) => (PLATE_GROUPS.find(g => g.includes(m)) || [m]).join(' + ');
+const inGroup = (f, group) => group.split(' + ').includes(f.material);
+
+function defaultPlate(group) {
   const slots = [];
   for (const h of ['1', '2', '3', '4']) {
     const fid = S.heads[h];
-    if (fid && S.filaments[fid]?.material === material) slots.push({ filament: fid, head: +h, test: nextTest(fid) });
+    if (fid && S.filaments[fid] && inGroup(S.filaments[fid], group)) slots.push({ filament: fid, head: +h, test: nextTest(fid) });
   }
   while (slots.length < 4) slots.push({ filament: '', head: 1, test: 'flow' });
-  return { material, slots };
+  return { material: group, slots };
 }
 
 function renderPlates() {
-  const mats = [...new Set(Object.values(S.filaments).map(f => f.material))];
-  if (!plate || !mats.includes(plate.material)) plate = defaultPlate(S.filaments[S.heads['1']]?.material || mats[0]);
-  const fils = Object.values(S.filaments).filter(f => f.material === plate.material);
+  const mats = [...new Set(Object.values(S.filaments).map(f => groupOf(f.material)))];
+  if (!plate || !mats.includes(plate.material)) plate = defaultPlate(groupOf(S.filaments[S.heads['1']]?.material) || mats[0]);
+  const fils = Object.values(S.filaments).filter(f => inGroup(f, plate.material));
+  const mixed = plate.material.includes(' + ');
   const form = $('plateForm');
   form.innerHTML = `
-    <label class="field"><span>Material</span><select name="material">${mats.map(m => `<option ${m === plate.material ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+    <label class="field"><span>Material</span><select name="material">${mats.map(m => `<option ${m === plate.material ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+      ${mixed ? '<small>These share a plate: the same 100°C bed and a warm, closed enclosure.</small>' : ''}</label>
     ${plate.slots.map((sl, i) => `<fieldset class="slot"><legend>Print ${i + 1}</legend>
-      <label class="field"><span>Filament</span><select name="f${i}"><option value="">None</option>${fils.map(f => `<option value="${esc(f.id)}" ${f.id === sl.filament ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
+      <label class="field"><span>Filament</span><select name="f${i}"><option value="">None</option>${fils.map(f => `<option value="${esc(f.id)}" ${f.id === sl.filament ? 'selected' : ''}>${esc(f.name)}${mixed ? ` (${esc(f.material)})` : ''}</option>`).join('')}</select></label>
       <label class="field"><span>Head</span><select name="h${i}">${[1, 2, 3, 4].map(h => `<option value="${h}" ${h === sl.head ? 'selected' : ''}>Head ${h}${sl.filament && S.heads[h] === sl.filament ? ' (loaded)' : ''}</option>`).join('')}</select></label>
       <label class="field"><span>Test</span><select name="t${i}">${filTests().map(t => `<option value="${t.id}" ${t.id === sl.test ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
     </fieldset>`).join('')}
@@ -753,9 +761,13 @@ function plateJobs() {
   return jobs;
 }
 
+let plateBusy = false;
 async function checkPlate(make) {
+  if (plateBusy) return;  // one plate per click: a second click while it works would write a second plate
   const jobs = plateJobs();
   if (!jobs.length) { say($('plateMsg'), 'bad', 'Pick a filament for at least one print.'); return; }
+  plateBusy = true;
+  document.querySelectorAll('#plateForm button').forEach(b => { b.disabled = true; });
   say($('plateMsg'), '', make ? 'Writing the plate…' : 'Working out the layout…');
   try {
     if (make) {
@@ -770,6 +782,10 @@ async function checkPlate(make) {
       say($('plateMsg'), platePlan.ok ? (load ? 'warn' : 'ok') : 'bad', platePlan.ok ? `It fits. The numbers are the order they print in.${load ? ' ' + load : ''}` : esc(platePlan.reasons.join(' ')));
     }
   } catch (e) { say($('plateMsg'), 'bad', esc(e.message)); }
+  finally {
+    plateBusy = false;
+    document.querySelectorAll('#plateForm button').forEach(b => { b.disabled = false; });
+  }
 }
 
 function drawPlate() {

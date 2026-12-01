@@ -1,10 +1,11 @@
 {
-  "id": "snapmaker-pla-b",
+  "id": "snapmaker-pla-red",
   "values": {},
   "created": "2026-12-01T10:03:37",
-  "name": "Snapmaker PLA (Yellow)",
+  "name": "Snapmaker PLA Red",
   "brand": "Snapmaker",
-  "colour": "#b0b0b0",
+  "colour": "#C8102E",
   "notes": "Came with the printer. Rename with its colour.",
-  "material": "PLA"
+  "material": "PLA",
+  "colour_name": "Red"
 }
