@@ -58,7 +58,8 @@ Each browser remembers the printer address separately, so enter it once in each.
 ### Sending a file
 
 1. Open your G-code file, then click **Send to printer**.
-2. Enter the address you open Fluidd at, for example `192.168.1.50`. **Test connection** shows whether the printer is reachable and whether it's idle.
+2. Enter the address you open Fluidd at, for example `192.168.1.50`. **Test connection** shows whether the printer is reachable and whether it's idle. Or click **Find printer** to have the launcher look for it on your network (it checks every address on this computer's /24 network for Moonraker, which takes about 5 seconds, or up to 20 if the printer is slow to answer). It fills in Moonraker's own port, like `http://10.0.0.2:7125`: on the U1 it answers at once, while the web interface on port 80 sometimes takes seconds or times out. Uploads work the same on either.
+   If the printer's address changes later, nothing needs re-entering: when the saved address doesn't answer, Test connection and Upload search for the printer and switch to the address they find. Upload then asks you to press it again, so nothing is ever sent to an address you haven't seen. Find printer only appears when the viewer runs from the launcher.
 3. Leave **Start printing as soon as it's uploaded** ticked to print right away, or untick it to only add the file to the printer's file list.
 
 Some safeguards:

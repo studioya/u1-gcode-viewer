@@ -6,6 +6,12 @@
       "runtimeExecutable": "python",
       "runtimeArgs": ["launcher/u1_viewer.pyw", "--serve"],
       "port": 8765
+    },
+    {
+      "name": "U1 Viewer (test copy)",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["launcher/u1_viewer.pyw", "--serve", "--port", "8780"],
+      "port": 8780
     }
   ]
 }

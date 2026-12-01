@@ -244,7 +244,7 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
       </div>
       <label class="field"><span>Printer address</span>
         <input type="text" id="sendHost" placeholder="192.168.1.50 or http://u1.local" autocomplete="off" spellcheck="false" required>
-        <p class="hint">The address you open Fluidd at. The file goes to the printer's Moonraker API, the same way Fluidd uploads it.</p>
+        <p class="hint">The address you open Fluidd at. The file goes to the printer's Moonraker API, the same way Fluidd uploads it.<span id="sendFindHint" hidden> If the printer's address changed, <b>Find printer</b> looks for it on your network.</span></p>
       </label>
       <details id="sendKeyBox"><summary>API key (only if your printer asks for one)</summary>
         <label class="field" style="margin-top:8px"><span>Moonraker API key</span>
@@ -258,6 +258,7 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
       <div class="status" id="sendStatus" hidden role="status" aria-live="polite"></div>
       <div class="prog" id="sendProg" hidden><i id="sendProgBar"></i></div>
       <div class="row end">
+        <button class="btn" type="button" id="sendFind" hidden>Find printer</button>
         <button class="btn" type="button" id="sendTest">Test connection</button>
         <button class="btn" type="button" id="sendCancel">Close</button>
         <button class="btn primary" type="submit" id="sendGo">Upload and print</button>
@@ -1669,16 +1670,55 @@ function openSend() {
   $('sendFile').textContent = `${D.name} · ${fmtBytes(D.size)}`;
   $('sendAck').checked = false; setSendStatus('', ''); $('sendProg').hidden = true;
   refreshAck();
+  hasRelay().then(ok => { $('sendFind').hidden = $('sendFindHint').hidden = !ok; });
   if (typeof sendDlg.showModal === 'function') sendDlg.showModal(); else sendDlg.setAttribute('open', '');
   ($('sendHost').value ? $('sendGo') : $('sendHost')).focus();
 }
 function closeSend() { if (sendXhr) return; if (sendDlg.open) { if (typeof sendDlg.close === 'function') sendDlg.close(); else sendDlg.removeAttribute('open'); } }
-function busy(on) { ['sendTest', 'sendGo', 'sendHost', 'sendKey'].forEach(id => { $(id).disabled = on; }); $('sendCancel').textContent = on ? 'Cancel' : 'Close'; }
+function busy(on) { ['sendFind', 'sendTest', 'sendGo', 'sendHost', 'sendKey'].forEach(id => { $(id).disabled = on; }); $('sendCancel').textContent = on ? 'Cancel' : 'Close'; }
 function rememberPrinter() {
   if ($('sendRemember').checked) savePrinterPrefs({ host: $('sendHost').value.trim(), key: $('sendKey').value.trim() || undefined });
   else savePrinterPrefs(null);
 }
-function fluiddLink(base) { return `<a href="${esc(base)}" target="_blank" rel="noopener">Open Fluidd</a>`; }
+// Find printer: the launcher scans this computer's local network for Moonraker (only it can; a page can't).
+async function discoverPrinters() {
+  const r = await fetch('relay/discover', { headers: { 'X-U1-Relay': '1' }, cache: 'no-store' });
+  const body = await r.json().catch(() => null);
+  if (!r.ok || !body) throw new Error(body && body.error && body.error.message || 'HTTP ' + r.status);
+  return body;
+}
+function printerLabel(p) { return esc(p.ip) + (p.hostname ? ` (${esc(p.hostname)})` : ''); }
+function usePrinter(p, why, after = '') {
+  $('sendHost').value = p.address; rememberPrinter();
+  setSendStatus('ok', `${why}Found the printer at ${printerLabel(p)}. The address is updated${$('sendRemember').checked ? ' and remembered' : ''}.${after} ${fluiddLink(p.web || p.address)}`);
+}
+// Returns true if it switched to a printer it found. `why` prefixes the message when the old address
+// failed; `after` follows the found message.
+async function findPrinter(why = '', after = '') {
+  if (!(await hasRelay())) return false;
+  const old = printerBase($('sendHost').value);
+  busy(true); setSendStatus('', `${why}Looking for printers on your network… this takes a few seconds.`);
+  let res;
+  try { res = await discoverPrinters(); }
+  catch (e) { setSendStatus('bad', `${why}Couldn't search the network: ${esc(e.message)}.`); return false; }
+  finally { busy(false); }
+  const list = res.printers || [];
+  if (!list.length) {
+    setSendStatus('bad', `${why}No printer answered on ${esc((res.networks || []).join(', ') || 'your network')}. The printer's Wi-Fi sometimes doesn't answer for a few seconds, so try <b>Find printer</b> again. If it still isn't found, check the printer is on and connected to the same Wi-Fi as this computer.`);
+    return false;
+  }
+  if (list.length === 1) {
+    if (list[0].address === old && why) { setSendStatus('bad', `${why}The search found the printer at the same address, ${printerLabel(list[0])}, so it may just be busy. Try again in a moment.`); return false; }
+    usePrinter(list[0], why, after); return true;
+  }
+  setSendStatus('', `${why}Found ${list.length} printers. Pick yours: ` + list.map((p, i) => `<button class="btn small" type="button" data-pick="${i}">${printerLabel(p)}</button>`).join(' '));
+  $('sendStatus').querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => usePrinter(list[+b.dataset.pick], '', after)));
+  return false;
+}
+// The old address didn't answer at all (not a printer error): look for the printer elsewhere.
+function unreachable(e) { return e && (e.name === 'AbortError' || (e.relay && e.status === 502)); }
+// Moonraker's own port (7125) isn't Fluidd; Fluidd is the web interface on the plain address.
+function fluiddLink(base) { base = String(base).replace(/:7125$/, ''); return `<a href="${esc(base)}" target="_blank" rel="noopener">Open Fluidd</a>`; }
 async function testPrinter() {
   const base = printerBase($('sendHost').value);
   if (!base) { setSendStatus('bad', 'Enter the printer\'s address, for example 192.168.1.50.'); return; }
@@ -1690,8 +1730,12 @@ async function testPrinter() {
     if (s.klippy !== 'ready') setSendStatus('warn', `Connected${ver}, but Klipper isn't ready (${esc(s.klippy)}). You can upload the file, but it can't start printing until Klipper is ready. ${fluiddLink(base)}`);
     else setSendStatus('ok', `Connected${ver}. The printer is ${esc(jobTxt)}. ${fluiddLink(base)}`);
     rememberPrinter();
-  } catch (e) { setSendStatus('bad', describeErr(base, e)); }
-  finally { busy(false); }
+    busy(false);
+  } catch (e) {
+    busy(false);
+    if (unreachable(e) && await hasRelay()) await findPrinter(`Nothing answered at ${esc(base)}. `);
+    else setSendStatus('bad', describeErr(base, e));
+  }
 }
 async function sendToPrinter() {
   const base = printerBase($('sendHost').value);
@@ -1704,7 +1748,12 @@ async function sendToPrinter() {
     const s = await printerStatus(base);
     if (start && (s.job === 'printing' || s.job === 'paused')) { start = false; note = `The printer is ${s.job === 'paused' ? 'paused on' : 'busy with'} another print, so the file was only uploaded. `; }
     else if (start && s.klippy !== 'ready') { start = false; note = `Klipper isn't ready (${esc(s.klippy)}), so the file was only uploaded. `; }
-  } catch (e) { setSendStatus('bad', describeErr(base, e)); busy(false); return; }
+  } catch (e) {
+    busy(false);
+    if (unreachable(e) && await hasRelay()) await findPrinter(`Nothing answered at ${esc(base)}, so nothing was sent. `, ` Press ${esc($('sendGo').textContent)} again to send it there.`);
+    else setSendStatus('bad', describeErr(base, e));
+    return;
+  }
   rememberPrinter();
   const name = (D.name || 'print.gcode').replace(/[\\/:*?"<>|]+/g, '_');
   const fd = new FormData();
@@ -1740,6 +1789,7 @@ async function sendToPrinter() {
 }
 $('sendBtn').addEventListener('click', openSend);
 $('sendTest').addEventListener('click', testPrinter);
+$('sendFind').addEventListener('click', () => findPrinter());
 $('sendStart').addEventListener('change', refreshAck);
 $('sendCancel').addEventListener('click', () => { if (sendXhr) sendXhr.abort(); else closeSend(); });
 $('sendForm').addEventListener('submit', (e) => { e.preventDefault(); sendToPrinter(); });

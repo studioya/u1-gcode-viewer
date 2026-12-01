@@ -18,6 +18,8 @@ data in calibration/data through calibration/u1cal. Only pages served here can c
 /relay/... forwards the viewer's printer requests to Moonraker, so the page never has to
 reach the printer itself. Browsers that block pages from the local network (like the
 browser pane a Claude chat session drives) can still send prints this way.
+/relay/discover scans this computer's local network for Moonraker printers, for when the
+printer's address changes.
 
 Only the Python standard library is used.
 """
@@ -98,6 +100,96 @@ def private_host(host):
         ip = ipaddress.ip_address(a.split("%", 1)[0])
         return (ip.is_private or ip.is_link_local) and not ip.is_loopback and not ip.is_unspecified
     return bool(addrs) and all(ok(a) for a in addrs)
+
+
+def local_networks():
+    """The private IPv4 networks this computer is on, assumed to be /24 (what home routers hand out)."""
+    addrs = set()
+    try:
+        addrs |= {ai[4][0] for ai in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
+    except OSError:
+        pass
+    try:  # the address of the interface the default route uses; connecting a UDP socket sends nothing
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            addrs.add(s.getsockname()[0])
+    except OSError:
+        pass
+    nets = []
+    for a in sorted(addrs):
+        ip = ipaddress.ip_address(a)
+        if ip.is_private and not ip.is_loopback and not ip.is_link_local:
+            net = ipaddress.ip_network(f"{a}/24", strict=False)
+            if net not in nets:
+                nets.append(net)
+    return nets
+
+
+# Moonraker's own port first: on the U1 it answers at once, while the web interface on port 80, which
+# relays to it, sometimes takes seconds or times out. Both take the same requests.
+SCAN_PORTS = (7125, 80)
+
+
+def port_open(ip, port, timeout):
+    try:
+        socket.create_connection((ip, port), timeout=timeout).close()
+        return True
+    except OSError:
+        return False
+
+
+def moonraker_at(ip, port, tries=2):
+    """Moonraker's /server/info at ip:port, or None. Printers on Wi-Fi can be slow to wake, so it's
+    patient and asks twice."""
+    def get(path):
+        conn = http.client.HTTPConnection(ip, port, timeout=5)
+        try:
+            conn.request("GET", path, headers={"Accept": "application/json"})
+            resp = conn.getresponse()
+            return json.loads(resp.read(2_000_000)).get("result") if resp.status == 200 else None
+        except (OSError, ValueError, AttributeError, http.client.HTTPException):
+            return None
+        finally:
+            conn.close()
+    for _ in range(tries):
+        info = get("/server/info")
+        if isinstance(info, dict) and ("moonraker_version" in info or "klippy_state" in info):
+            break
+    else:
+        return None
+    printer = get("/printer/info") if info.get("klippy_state") == "ready" else None
+    return {"address": f"http://{ip}" + ("" if port == 80 else f":{port}"), "ip": ip,
+            "hostname": (printer or {}).get("hostname") or "",
+            "moonraker_version": info.get("moonraker_version") or "", "klippy_state": info.get("klippy_state") or ""}
+
+
+def find_printers():
+    """Every Moonraker printer on this computer's local networks. A fast sweep finds the addresses with
+    a scan port open; only those few are then asked, patiently, whether they're Moonraker. Each hit's
+    "web" is where its web interface (Fluidd) is, if port 80 is open."""
+    from concurrent.futures import ThreadPoolExecutor
+    hosts = [str(h) for net in local_networks() for h in net.hosts()]
+    def sweep(pool, timeout):
+        pairs = [(h, p) for h in hosts for p in SCAN_PORTS]
+        out = {}
+        for (h, p), ok in zip(pairs, pool.map(lambda hp: port_open(*hp, timeout), pairs)):
+            if ok:
+                out.setdefault(h, []).append(p)
+        return out
+    def check(ip, ports):
+        hit = next((hit for p in SCAN_PORTS if p in ports and (hit := moonraker_at(ip, p))), None)
+        if hit:  # port 80 only counts as the web interface if it answers a quick connect now
+            hit["web"] = f"http://{ip}" if 80 in ports or port_open(ip, 80, 2) else hit["address"]
+        return hit
+    found = []
+    # More connections at once makes Wi-Fi printers miss some; a slower second pass catches them.
+    for workers, timeout in ((128, 1.0), (64, 2.0)):
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            candidates = sweep(pool, timeout)
+            found = [hit for hit in pool.map(lambda ip: check(ip, candidates[ip]), sorted(candidates)) if hit]
+        if found:
+            break
+    return sorted(found, key=lambda p: ipaddress.ip_address(p["ip"]))
 
 
 def message(text, error=False):
@@ -213,6 +305,14 @@ class Handler(SimpleHTTPRequestHandler):
         path = self.path[len("/relay"):]
         if path == "/ping":  # lets the viewer know the relay is here
             return self.relay_error(200, "relay")
+        if path == "/discover" and method == "GET":  # scan the local network for printers
+            body = json.dumps({"networks": [str(n) for n in local_networks()], "printers": find_printers()}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if (method, path.split("?", 1)[0]) not in RELAY_ROUTES:
             return self.relay_error(404, "The relay doesn't forward that request.")
         target = urllib.parse.urlsplit(self.headers.get("X-U1-Printer", ""))
