@@ -534,7 +534,7 @@ def temperature_towers(towers, slot_fils, job):
 # (the ticks every 2mm are face splits, not geometry).
 MVS_LINE = 0.4 * 1.75    # Orca: line width = nozzle x 1.75
 MVS_LAYER = 0.4 * 0.8    # layer height = nozzle x 0.8
-MVS_BRIM = 5.0
+MVS_BRIM = 8.0    # Orca uses 5; see max_flow
 # (centre, radius, from angle, to angle, +1 convex / -1 concave), counter-clockwise; straight walls join them
 COMB_ARCS = [((190, 70), 10, -90, 90, 1), ((50, 90), 10, -90, -270, -1), ((190, 110), 10, -90, 90, 1),
              ((50, 130), 10, -90, -270, -1), ((190, 150), 10, -90, 90, 1), ((40, 140), 20, 90, 180, 1),
@@ -615,6 +615,43 @@ def _set_flow_speeds(text, objects, first_layer):
     return "\n".join(out), steps
 
 
+def _add_inner_brim(text, name, center, flow_ratio, brim=3.0, layer=0.2):
+    """Orca only puts brims inside holes, and the comb has none. Print loops inside its outline just before the
+    first layer's wall, each next to the last, starting beside the wall (so nothing needs a retraction)."""
+    w = MVS_LINE
+    gap = w - layer * (1 - math.pi / 4)  # Orca's spacing between lines of this width
+    e_mm = ((w - layer) * layer + math.pi * (layer / 2) ** 2) * flow_ratio / (math.pi * 0.875 ** 2)
+    lines = text.split("\n")
+    i = next((k for k, ln in enumerate(lines) if ln.startswith(f"EXCLUDE_OBJECT_START NAME={name}")), None)
+    if i is None:
+        raise OrcaError("Couldn't find the comb's first layer; the file wasn't saved.")
+    start, j = None, i
+    while not lines[j].startswith(";TYPE:Outer wall"):
+        m = re.match(r"G1 X([-\d.]+) Y([-\d.]+)", lines[j])
+        if m:
+            start = (float(m.group(1)), float(m.group(2)))
+        j += 1
+        if j >= len(lines) or lines[j].startswith("EXCLUDE_OBJECT_END"):
+            raise OrcaError("Couldn't find the comb's first wall; the file wasn't saved.")
+    if start is None:
+        raise OrcaError("Couldn't find where the comb's first wall starts; the file wasn't saved.")
+    # past Orca's un-retract, if it did one, to the first extruding move
+    while not re.match(r"G1 X[-\d.]+ Y[-\d.]+ E", lines[j]):
+        if re.match(r"G1 F", lines[j]):
+            break
+        j += 1
+    g = ["; brim inside the comb", ";TYPE:Brim", f";WIDTH:{w:g}"]
+    for k in range(1, int(brim / gap + 0.5) + 1):
+        lp = comb_outline(-(w / 2 + k * gap), center)
+        at = min(range(len(lp)), key=lambda q: math.hypot(lp[q][0] - start[0], lp[q][1] - start[1]))
+        lp = lp[at:] + lp[:at]
+        g.append(f"G1 X{lp[0][0]:.3f} Y{lp[0][1]:.3f} F6000")
+        for a, b in zip(lp, lp[1:] + lp[:1]):
+            g.append(f"G1 X{b[0]:.3f} Y{b[1]:.3f} E{math.hypot(b[0] - a[0], b[1] - a[1]) * e_mm:.5f} F1500")
+    g += [f"G1 X{start[0]:.3f} Y{start[1]:.3f} F6000", ";TYPE:Outer wall", f";WIDTH:{w:g}"]
+    return "\n".join(lines[:j] + g + lines[j:])
+
+
 def max_flow(spec, slot_fils, job):
     """spec: {"head", "start", "end", "step", "fil", "center" (optional)}: one comb, one head."""
     if not available():
@@ -638,7 +675,19 @@ def max_flow(spec, slot_fils, job):
                  "brim_object_gap": "0", "precise_z_height": "0", "spiral_mode": "1",
                  "spiral_starting_flow_ratio": "1", "max_volumetric_extrusion_rate_slope": "0",
                  "enable_wrapping_detection": "0"}
-        extra_fil = {"filament_max_volumetric_speed": ["200"], "slow_down_layer_time": ["0"]}
+        # Where this leaves Orca's test, all below the wall: the first comb printed peeled off its brim at 5mm.
+        # The profile's 0.15mm elephant-foot compensation left a 0.13mm gap between the brim and the wall's first
+        # layer, which was only a 0.5mm line under the 0.7mm wall. So: no compensation, a first layer as wide as
+        # the wall, laid slowly, a wider brim, and a 3mm brim inside the wall too. The side fan
+        # (the usual advice for lifting on the U1) is off, and the bed is never below the U1 profile's.
+        extra.update({"elefant_foot_compensation": "0", "initial_layer_line_width": f"{MVS_LINE:g}",
+                      "initial_layer_speed": "25", "initial_layer_infill_speed": "50"})
+        extra_fil = {"filament_max_volumetric_speed": ["200"], "slow_down_layer_time": ["0"],
+                     "additional_cooling_fan_speed": ["0"]}
+        base = _flatten("filament", FILAMENT_BASE[fil["material"].upper()])
+        bed = int(float((base.get("textured_plate_temp") or [0])[0]))
+        if bed > float(fil["bed_temp"]):
+            slots = [dict(f, bed_temp=bed) for f in slots]
         text = _slice(work, _presets(work, slots, extra, extra_fil), [path], [spec["head"]], arrange=False)
         if f"NAME={name}.stl" not in text:
             raise OrcaError("Snapmaker Orca left the comb off the plate; the file wasn't saved.")
@@ -646,10 +695,12 @@ def max_flow(spec, slot_fils, job):
         text, steps = _set_flow_speeds(text, {name: (spec["start"], spec["step"], mm3)}, first)
         if len(steps[name]) < 5:
             raise OrcaError("The flow steps didn't land in the comb; the file wasn't saved.")
+        text = _add_inner_brim(text, name, center, float(fil["flow_ratio"]))
         lo, hi = steps[name][0][1], steps[name][-1][1]
         notes = [f"Head {spec['head']}, {fil['name']}: flow climbs from {lo:g} to {hi:g}mm³/s, {spec['step']:g}mm³/s "
                  f"for every 1mm of height ({height:g}mm tall), at {int(fil['nozzle_temp'])}C.",
-                 "OrcaSlicer's own max flowrate test: its comb, printed as one 0.7mm wall in vase mode, 0.32mm layers.",
+                 "OrcaSlicer's own max flowrate test: its comb, printed as one 0.7mm wall in vase mode, 0.32mm layers. The base "
+                 "is stronger than Orca's, so it stays on the plate: an 8mm brim outside and a 3mm one inside, both joined to the wall.",
                  f"Flow at a height h (mm) is {spec['start']:g} + h x {spec['step']:g} mm³/s. Find where the wall first "
                  "goes wrong (thin, gappy, matte or rough, or the extruder clicks), measure that height with calipers "
                  "from the plate, and pick the height just below it."]

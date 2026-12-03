@@ -292,6 +292,13 @@ const testById = (id) => S.tests.find(t => t.id === id);
 const valLabel = (k) => (S.value_labels[k] || [k, ''])[0];
 const valUnit = (k) => (S.value_labels[k] || ['', ''])[1];
 
+function chamberText(c) {
+  if (!c) return 'Chamber temperature not logged';
+  const n = (v) => `${Math.round(v)}°C`;
+  return (c.live ? 'Chamber so far: ' : 'Chamber: ') + `${n(c.min)} to ${n(c.max)}, average ${n(c.avg)}`
+    + (c.before == null ? '' : `; ${n(c.before)} before the print${c.cold ? ' (about room temperature)' : ''}`)
+    + (c.partial ? '; part of the print is missing' : '');
+}
 function hoodField(name, recommended) {
   return `<fieldset class="hood" data-hood>
     <legend>Was the hood open or closed?${recommended ? ` <span class="note">(suggested: ${recommended})</span>` : ''}</legend>
@@ -450,7 +457,8 @@ function resultForm(p, rec) {
   }).join('');
   return `<form class="box" data-record="${esc(p.id)}" novalidate>
     <div class="row"><div class="grow"><span class="tname">Record what it showed</span>
-      <div class="status">Printed from <span class="file">${esc(p.file)}</span>, ${when(p.date)}</div></div>
+      <div class="status">Printed from <span class="file">${esc(p.file)}</span>, ${when(p.date)}</div>
+      <div class="status">${chamberText(p.chamber)}</div></div>
       ${fileActions(p.file, true)}</div>
     ${p.notes?.length ? `<ul class="notes">${p.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
     <div class="fields">${fields}</div>
@@ -845,7 +853,7 @@ function renderHistory() {
       res = `${reading}${r.notes ? `<br><span class="note">${esc(r.notes)}</span>` : ''}`;
     }
     return `<tr><td class="mono">${when(p.date)}</td><td>${esc(t?.name || p.test)}</td><td>${esc(name(p.filament))}</td><td class="mono">${p.filament ? p.head : 'all'}</td>
-      <td>${res}</td><td>${p.result ? esc(p.result.hood) : ''}</td><td class="mono"><a href="./?file=${encodeURIComponent(p.file)}" target="_blank" rel="noopener">${esc(p.file)}</a></td></tr>`;
+      <td>${res}</td><td>${p.result ? esc(p.result.hood) : ''}${p.chamber ? `<br><span class="note">${chamberText(p.chamber)}</span>` : ''}</td><td class="mono"><a href="./?file=${encodeURIComponent(p.file)}" target="_blank" rel="noopener">${esc(p.file)}</a></td></tr>`;
   });
   const logs = S.log.map(e => {
     let what = '';
@@ -872,6 +880,11 @@ function render() {
   window.scrollTo(0, scrollY);
 }
 
+// Tell the launcher which printer to read the chamber temperature from: the one remembered in this browser.
+try {
+  const host = JSON.parse(localStorage.getItem('u1v-printer') || '{}').host;
+  if (host) fetch('relay/server/info', { headers: { 'X-U1-Relay': '1', 'X-U1-Printer': /^https?:/.test(host) ? host : 'http://' + host } }).catch(() => {});
+} catch (e) { /* not from the launcher, or nothing remembered */ }
 refresh();
 })();
 </script>

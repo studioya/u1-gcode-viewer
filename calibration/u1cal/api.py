@@ -5,7 +5,7 @@ import os
 import re
 import uuid
 
-from . import store
+from . import chamber, store
 from .materials import COLOURS, MATERIALS, VALUE_LABELS, material
 from .tests import BY_ID, FIRMWARE, TESTS, public
 
@@ -67,6 +67,7 @@ def state():
     hist = store.history()
     results = {e["print_id"]: e for e in hist if e.get("kind") == "result"}
     skipped = {e["print_id"] for e in hist if e.get("kind") == "skip"}
+    logged, live = _chamber_logs(hist), chamber.current()
     prints = []
     for e in hist:
         if e.get("kind") != "print":
@@ -76,6 +77,9 @@ def state():
             e["filament"] = store.resolve(e["filament"])  # history keeps the id it had; follow renames
         e["result"] = results.get(e["id"])
         e["skipped"] = e["id"] in skipped
+        e["chamber"] = logged.get(e["id"])
+        if live and e["id"] in live["print_ids"]:
+            e["chamber"] = dict(live, live=True)
         e["options"] = options(e["test"], e["params"])
         prints.append(e)
     # last result per filament and test, for the sequence view
@@ -106,6 +110,12 @@ def state():
                               for e in hist if e.get("kind") in ("firmware", "edit")])),
         "jobs_dir": JOBS_DIR,
     }
+
+
+def _chamber_logs(hist):
+    """The chamber log of each print's latest run (a file can be printed more than once)."""
+    return {i: {k: e.get(k) for k in ("before", "cold", "min", "avg", "max", "partial")}
+            for e in hist if e.get("kind") == "chamber" for i in e["print_ids"]}
 
 
 def suggest(tid, fid=None, head=None):
@@ -390,7 +400,8 @@ def record(print_id, result, hood, notes="", apply=True):
             applied["printer." + k] = {"from": old, "to": v}
         store.save_printer(pr)
     return store.append({"kind": "result", "print_id": print_id, "test": t["id"], "filament": pe.get("filament"),
-                         "head": pe["head"], "result": clean, "hood": hood, "notes": notes, "applied": applied})
+                         "head": pe["head"], "result": clean, "hood": hood, "notes": notes, "applied": applied,
+                         "chamber": _chamber_logs(hist).get(print_id)})
 
 
 def skip(print_id, notes=""):

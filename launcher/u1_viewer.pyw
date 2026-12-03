@@ -82,9 +82,9 @@ JOB_NAME = re.compile(r"^[^/\\:*?\"<>|]+\.(gcode|gco|g)$", re.IGNORECASE)
 # The calibration suite's code and data live in calibration/ next to the viewer.
 sys.path.insert(0, os.path.join(ROOT, "calibration"))
 try:
-    from u1cal import api as cal_api
+    from u1cal import api as cal_api, chamber
 except Exception as e:  # the viewer still works without it
-    cal_api, CAL_IMPORT_ERROR = None, e
+    cal_api, chamber, CAL_IMPORT_ERROR = None, None, e
 
 RELAY_ROUTES = {("GET", "/server/info"), ("GET", "/printer/objects/query"), ("POST", "/server/files/upload")}
 RELAY_TIMEOUT = {"GET": 5, "POST": 120}  # seconds per network step; the viewer gives up on GETs after 6
@@ -341,6 +341,11 @@ class Handler(SimpleHTTPRequestHandler):
             return self.relay_error(502, f"Couldn't reach the printer at {target.hostname}: {e}")
         finally:
             conn.close()
+        if chamber and resp.status == 200 and path.startswith("/server/info") and b"klippy_state" in body:
+            try:  # a printer: the chamber logger reads from it
+                chamber.remember(f"{target.scheme}://{target.netloc.rpartition('@')[2]}")
+            except (OSError, ValueError):
+                pass
         self.send_response(resp.status)
         self.send_header("Content-Type", resp.getheader("Content-Type", "application/json"))
         self.send_header("Content-Length", str(len(body)))
@@ -373,6 +378,8 @@ def start_server(ports=PORTS):
         except OSError:
             continue  # port taken by something else
         threading.Thread(target=srv.serve_forever, daemon=True).start()
+        if chamber:
+            chamber.start()  # logs the chamber temperature during calibration prints
         return port, srv
     raise RuntimeError(f"No free port between {ports[0]} and {ports[-1]}.")
 
@@ -488,7 +495,7 @@ def main():
     open_window(f"http://localhost:{port}/")
     if srv is None:
         return 0  # another copy is already serving; it keeps running
-    while time.monotonic() - last_request < IDLE_EXIT_SECONDS:
+    while time.monotonic() - last_request < IDLE_EXIT_SECONDS or (chamber and chamber.current()):
         time.sleep(30)
     srv.shutdown()
     return 0

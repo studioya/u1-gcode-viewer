@@ -8,6 +8,14 @@
       "print_id": "2a8902141f",
       "head": 1,
       "hood": "open"
+    },
+    "max_volumetric": {
+      "value": 18.9,
+      "date": "2026-12-02T14:54:52",
+      "test": "max_flow",
+      "print_id": "4aa9435794",
+      "head": 1,
+      "hood": "open"
     }
   },
   "created": "2026-12-01T10:03:37",
