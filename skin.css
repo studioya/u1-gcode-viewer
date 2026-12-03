@@ -143,11 +143,13 @@ th { font: 400 12px/1.3 var(--f-mono); text-transform: none; letter-spacing: 0; 
 /* ---------- messages ---------- */
 .msg, dialog.send .status { border-radius: 0; border: 0; color: var(--ink); padding: 10px 0 0; font-size: 16px;
   background: var(--hand) left top / 100% 4px no-repeat; }
+dialog.send .status { text-align: center; padding: 10px 12px; }
 .msg.bad, dialog.send .status.bad, .err { color: var(--ink); }
 .msg.bad::before, dialog.send .status.bad::before { margin-right: 9px; vertical-align: 1px; }
 /* a warning is a warning label: yellow, with the striped edge */
 .msg.warn, dialog.send .status.warn { color: #262422; padding: 10px 12px 14px;
   background: repeating-linear-gradient(-45deg, #f2c200 0 8px, #262422 8px 16px) left bottom / 100% 5px no-repeat, #f2c200; }
+dialog.send .status.warn { padding-bottom: 15px; } /* even above the 5px stripe */
 .msg.warn a, .check.warn a { color: #262422; }
 fieldset.hood.missing { border-color: var(--ink); }
 fieldset.hood.missing legend::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px;
