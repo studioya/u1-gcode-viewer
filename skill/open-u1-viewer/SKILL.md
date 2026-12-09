@@ -41,18 +41,26 @@ Only opening the viewer happens automatically. Never send the file to the printe
 
 ## If it doesn't load
 
-- **The page doesn't load at all (connection refused).** The background server isn't running. Ask Yarden to click the **U1 Viewer** shortcut once, which starts it. If they never set it up, they double-click **Install shortcuts.cmd** in the repo folder. Then retry step 3. Don't try to start the server yourself from a cloud session.
+- **The page doesn't load at all (connection refused, timed out, or "the server hasn't started").** The background server isn't running. It can take a few seconds to start after sign-in, so retry once with `navigate` before saying so. Then ask Yarden to:
+  1. click the **U1 Viewer** shortcut on the Desktop or in the Start menu, which starts the server and opens the viewer;
+  2. if that shortcut does nothing or says its target is missing, double-click **Install shortcuts.cmd** in the repo folder, `D:\Google Drive (Studio)\My Drive\claude\u1`. The shortcuts point at the folder they were made in, so moving or renaming the repo folder breaks them, and the server then stops starting at sign-in. Install shortcuts.cmd remakes them and starts the server.
+
+  Then retry step 3. A chat session can't start the server itself. A Claude Code session on the laptop can: start `pythonw "D:\Google Drive (Studio)\My Drive\claude\u1\launcher\u1_viewer.pyw" --serve` as a detached background process, or run it with `--install` if the shortcuts are broken.
 - **"Couldn't open <file>: it isn't in the U1 jobs folder".** The file isn't there, or the name in the address doesn't match it exactly. Check with `device_list_dir` and retry.
 - **Send to printer says "Couldn't reach Moonraker" and mentions `cors_domains`.** The background server is an old version without the relay. Ask Yarden to end `pythonw.exe` in Task Manager and click the **U1 Viewer** shortcut, or to sign out of Windows and back in. Then retry.
-- **"Couldn't reach the printer at 10.0.0.18: timed out".** The printer is off or asleep, or the laptop isn't on its network.
+- **"Nothing answered at …" or "No printer answered".** The printer is off or asleep, or the laptop isn't on its network. Its Wi-Fi sometimes misses a search; try **Find printer** once more.
 - **The browser pane is offline.** The Claude desktop app isn't open on the laptop. Say so; don't fall back to Chrome or an artifact.
 
 ## Sending to the printer
 
-The viewer sends prints itself, through the U1's Moonraker at `10.0.0.18`. The localhost server relays the requests, so this works from the browser pane even though the pane can't reach the local network directly. Don't try to reach `10.0.0.18` from the pane yourself.
+The viewer sends prints itself, through the U1's Moonraker. The localhost server relays the requests, so this works from the browser pane even though the pane can't reach the local network directly. Don't try to reach the printer from the pane yourself.
+
+The printer's IP address changes now and then, so don't rely on a remembered one. When the saved address stops answering, **Test connection** and **Upload** search the network and switch to the printer they find; **Find printer** does the same on demand. The address it fills in ends in `:7125`, Moonraker's own port, which answers more reliably than the plain address.
 
 1. Click **Send to printer** in the viewer.
-2. If the address field is empty, enter `10.0.0.18` and leave **Remember the address in this browser** ticked.
+2. If the address field is empty, click **Find printer**, and leave **Remember the address in this browser** ticked. If Upload reports that it switched to a new address, nothing was sent yet: press it again.
 3. **Start printing as soon as it's uploaded** switches the button between **Upload and print** and **Upload**. If the printer is busy, the viewer only uploads.
+
+A file without a thumbnail gets one drawn from the 3D view as it's sent, so the U1's screen shows the part instead of a stock rabbit.
 
 Never click **Send to printer** or start a print unless Yarden asks for it in this conversation. A start is a real print on the U1: first confirm the file name and that someone is at the printer. After sending, read the dialog's status line with `get_page_text` and report it.
