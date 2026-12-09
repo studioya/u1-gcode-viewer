@@ -1,6 +1,15 @@
 {
   "id": "3dfarm-biz-abs-white",
-  "values": {},
+  "values": {
+    "nozzle_temp": {
+      "value": 275.0,
+      "date": "2026-12-03T11:42:23",
+      "test": "temp_tower",
+      "print_id": "d9da1914f0",
+      "head": 3,
+      "hood": "open"
+    }
+  },
   "created": "2026-12-01T10:03:37",
   "name": "3dfarm.biz ABS White",
   "brand": "3dfarm.biz",
