@@ -452,14 +452,22 @@ function valuesGrid(f) {
   }).join('');
 }
 
+// The arrows on a number field move by the test's own step: start and end by the print's step (0.03 on a coarse
+// flow pass), every other field by the step its test gives it. step="any" would make them move by 1.
+function fieldStep(p, params) {
+  if ((p.key === 'start' || p.key === 'end') && params.step > 0) return params.step;
+  return p.step || 'any';
+}
 function testParamsHtml(t, params, key) {
   return t.params.map(p => {
     const v = params[p.key];
     const val = Array.isArray(v) ? v.join(', ') : v;
     return `<label class="field"><span>${esc(p.label)}${p.unit ? ` (${esc(p.unit)})` : ''}</span>
-      <input name="${esc(p.key)}" ${p.type === 'list' ? 'class="mono"' : `type="number" step="any"`} value="${esc(val)}" required></label>`;
+      <input name="${esc(p.key)}" ${p.type === 'list' ? 'class="mono"' : `type="number" step="${fieldStep(p, params)}"`} value="${esc(val)}" required></label>`;
   }).join('');
 }
+// how far one arrow click moves a value set by hand
+const VALUE_STEP = { nozzle_temp: 5, flow_ratio: 0.01, pressure_advance: 0.001, retraction_length: 0.1, max_volumetric: 0.5, fan: 5, shrink_xy: 0.01 };
 
 function resultForm(p, rec) {
   const t = testById(p.test);
@@ -469,7 +477,7 @@ function resultForm(p, rec) {
         <select name="${esc(r.key)}"><option value="">Choose…</option>${p.options.map(o => `<option value="${o.value}">${esc(o.label)}</option>`).join('')}</select></label>`;
     }
     return `<label class="field"><span>${esc(r.label)}${r.unit ? ` (${esc(r.unit)})` : ''}</span>
-      <input name="${esc(r.key)}" type="number" step="any">${r.help ? `<small>${esc(r.help)}</small>` : ''}</label>`;
+      <input name="${esc(r.key)}" type="number" step="${r.step || 'any'}">${r.help ? `<small>${esc(r.help)}</small>` : ''}</label>`;
   }).join('');
   return `<form class="box" data-record="${esc(p.id)}" novalidate>
     <div class="row"><div class="grow"><span class="tname">Record what it showed</span>
@@ -551,6 +559,10 @@ function wireTests(root) {
       open[key] = { params: s.params, hood: s.hood, head: fid !== 'printer' ? headOf(fid) : null };
     } catch (e) { open[key] = { params: {}, hood: '', error: e.message }; }
     render();
+  }));
+  root.querySelectorAll('form[data-gen]').forEach(form => form.elements.step?.addEventListener('input', () => {
+    const st = parseFloat(form.elements.step.value);  // a new step: start and end move by it too
+    ['start', 'end'].forEach(k => { if (form.elements[k]) form.elements[k].step = st > 0 ? st : 'any'; });
   }));
   root.querySelectorAll('form[data-gen]').forEach(form => form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -685,13 +697,14 @@ function valueForm(f) {
     <p class="note">For a value you found outside the suite: from a datasheet, another slicer or a print. Leave the value empty to go back to the default.</p>
     <div class="fields" style="margin-top:8px">
       <label class="field"><span>Value</span><select name="key">${Object.keys(S.value_labels).map(k => `<option value="${k}">${esc(valLabel(k))}</option>`).join('')}</select></label>
-      <label class="field"><span>New value</span><input name="value" type="number" step="any"></label>
+      <label class="field"><span>New value</span><input name="value" type="number" step="${VALUE_STEP[Object.keys(S.value_labels)[0]] || 'any'}"></label>
     </div>
     <div style="margin-top:10px">${hoodField('hood-val', S.materials[f.material]?.hood)}</div>
     <label class="field" style="margin-top:10px"><span>Where it comes from</span><input name="notes"></label>
     <div class="row" style="margin-top:10px"><button class="btn primary" type="submit">Save</button></div>
     <p class="msg" hidden></p></form>`;
   const form = box.querySelector('form');
+  form.elements.key.addEventListener('change', () => { form.elements.value.step = VALUE_STEP[form.elements.key.value] || 'any'; });
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const value = form.elements.value.value;
