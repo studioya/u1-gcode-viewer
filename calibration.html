@@ -170,7 +170,7 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
         <p class="sub">Test prints for each filament and the printer, and a record of what they showed.</p>
       </div>
     </div>
-    <a class="btn" href="./">Open the viewer</a>
+    <a class="btn" href="./" id="viewerLink">Open the viewer</a>
   </header>
 
   <nav class="tabs" role="tablist" aria-label="Sections">
@@ -270,6 +270,20 @@ async function refresh() {
 
 // Send to printer opens the file in the viewer with its send dialog open: the viewer checks the file and the
 // printer (reachable, idle) and asks before starting a print. Open in viewer just shows it.
+// Inside the viewer's Calibration dialog (?embed=1), these links ask the viewer to open the file in its own tab,
+// and "Open the viewer" closes the dialog, so everything stays in one window.
+const EMBED = window.parent !== window && /[?&]embed=1\b/.test(location.search);
+if (EMBED) {
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('a[href]'); if (!a) return;
+    const u = new URL(a.getAttribute('href'), location.href);
+    if (u.origin !== location.origin || (u.pathname !== '/' && !u.pathname.endsWith('/index.html'))) return;
+    e.preventDefault();
+    const file = u.searchParams.get('file');
+    window.parent.postMessage(file ? { type: 'u1-open', file, send: u.searchParams.get('send') === '1' } : { type: 'u1-close' }, location.origin);
+  });
+  document.addEventListener('DOMContentLoaded', () => { const v = document.getElementById('viewerLink'); if (v) { v.textContent = 'Back to the viewer'; v.title = 'Close calibration and go back to the viewer'; } });
+}
 const viewerUrl = (file, send) => `./?file=${encodeURIComponent(file)}${send ? '&send=1' : ''}`;
 function fileActions(file, small) {
   const s = small ? ' small' : '';

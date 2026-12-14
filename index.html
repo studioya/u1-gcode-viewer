@@ -191,6 +191,12 @@ details summary { cursor: pointer; font-weight: 500; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn:disabled:hover { border-color: var(--line); }
 dialog.send { width: min(530px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); padding: 18px 20px; }
+dialog.caldlg { width: min(1280px, calc(100vw - 32px)); height: calc(100vh - 32px); max-height: none; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--ink); overflow: hidden; }
+dialog.caldlg[open] { display: flex; flex-direction: column; }
+dialog.caldlg::backdrop { background: rgba(10,10,12,.55); }
+dialog.caldlg .calbar { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+dialog.caldlg .calbar .note { flex: 1; margin: 0; }
+dialog.caldlg iframe { flex: 1; width: 100%; border: 0; background: var(--bg); }
 dialog.send::backdrop { background: rgba(10,10,12,.55); }
 dialog.send h2 { margin: 0 0 4px; font: 700 18px/1.2 var(--f-display); }
 dialog.send form { display: flex; flex-direction: column; gap: 12px; }
@@ -281,7 +287,7 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
       </div>
     </div>
     <div class="railbtns">
-      <a class="btn" id="calLink" href="calibration" hidden>Calibration</a>
+      <button class="btn" id="calLink" type="button" hidden>Calibration</button>
       <button class="btn" id="muddleBtn" type="button" disabled title="Open your own G-code file to muddle it">Muddle</button>
       <button class="btn" id="sendBtn" type="button" disabled title="Open your own G-code file to send it">Send to printer</button>
       <label class="btn primary" for="fileInput">Open G-code</label>
@@ -322,6 +328,11 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
         <button class="btn primary" type="submit" id="sendGo">Upload and print</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="caldlg" id="calDlg" aria-label="Calibration">
+    <div class="calbar"><b>Calibration</b><span class="note">Opens and sends its prints right here in the viewer.</span><button class="btn small" type="button" id="calClose" title="Close calibration and go back to the viewer (Esc)">Close</button></div>
+    <iframe id="calFrame" title="Calibration suite"></iframe>
   </dialog>
 
   <main class="work">
@@ -2758,11 +2769,37 @@ $('mReset').addEventListener('click', () => { muddleSet(Object.assign({}, MUDDLE
 $('mSave').addEventListener('click', saveMud);
 muddleSet(muddlePrefs());
 
+// ---------- calibration, in a dialog in this window ----------
+// The calibration suite (calibration.html) loads once into a frame and stays as it was left between openings.
+// Its "Open in viewer" and "Send to printer" ask this page (postMessage) instead of leaving the dialog's frame.
+const calDlg = $('calDlg');
+function openCal() {
+  if (!$('calFrame').src) $('calFrame').src = 'calibration?embed=1';
+  if (typeof calDlg.showModal === 'function') calDlg.showModal(); else calDlg.setAttribute('open', '');
+  pageLog('calibration opened');
+}
+function closeCal() { if (calDlg.open) { if (typeof calDlg.close === 'function') calDlg.close(); else calDlg.removeAttribute('open'); } }
+$('calLink').addEventListener('click', openCal);
+$('calClose').addEventListener('click', closeCal);
+addEventListener('message', (e) => {
+  if (e.origin !== location.origin || e.source !== $('calFrame').contentWindow) return;
+  const m = e.data || {};
+  if (m.type === 'u1-open' && typeof m.file === 'string' && m.file) {
+    closeCal();
+    pageLog(`calibration asked to ${m.send ? 'send' : 'show'}: ${m.file}`);
+    if (m.send) pendingSend = m.file;
+    stopPreview(false);
+    openJob(m.file, '');
+    const doc = docs.find(d => d.kind === 'jobs' && d.name === m.file);
+    if (m.send && doc && doc.D && cur === doc) { pendingSend = null; openSend(); }
+  } else if (m.type === 'u1-close') closeCal();
+});
+
 // ---------- tooltips ----------
 // Every control explains itself on hover (and on keyboard focus). Texts live in title attributes, set here
 // for the page's fixed controls and inline for ones drawn later; a quick styled tip replaces the browser's slow one.
 const TIPS = {
-  calLink: 'Open the calibration suite: test prints and results for each head',
+  calLink: 'Open the calibration suite here, over the viewer: test prints and results for each head',
   fileInput: 'Open a .gcode file from this computer. You can also drop files anywhere on the page',
   'label[for="fileInput"]': 'Open a .gcode file from this computer. You can also drop files anywhere on the page',
   sendHost: 'The printer\'s address: the one you open Fluidd at',

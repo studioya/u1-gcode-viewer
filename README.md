@@ -107,7 +107,7 @@ The muddler runs in the page (`#muddle-src` in index.html), a line-for-line port
 
 ## Calibration suite
 
-**Calibration** (top right in the viewer, or `http://localhost:8765/calibration`) generates calibration prints for each filament and head, and keeps a record of what they showed. It only works through the launcher, which reads and saves the data.
+**Calibration** (top right in the viewer) opens over the viewer in the same window; **Close**, Esc or **Back to the viewer** returns to your tabs as you left them. Its **Open in viewer** and **Send to printer** open the print in a viewer tab. `http://localhost:8765/calibration` still opens it on its own page. It generates calibration prints for each filament and head, and keeps a record of what they showed. It only works through the launcher, which reads and saves the data.
 
 - **Filaments**: what's in each head (drag a filament onto another head to swap them, onto Other filaments to unload it, or press Alt+↑/↓ on a head), the values each filament prints with (calibrated, or the material's default), and its calibration in order: temperature tower, max volumetric flow, pressure advance, flow ratio, retraction, cooling, and a shrink and skew frame. **Set up a print** suggests a range, and **Generate G-code** saves the file to `U1 jobs` and links to it in the viewer. Once it's printed, **Record what it showed** sets the value.
 - **Printer**: a head alignment print (verniers that read each head's X and Y offset from head 1 to 0.1mm), and a log for the U1's own calibrations (input shaper, head offsets, bed levelling, PID).
