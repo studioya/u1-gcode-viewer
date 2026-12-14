@@ -215,6 +215,9 @@ dialog.send .status.warn { background: color-mix(in srgb, var(--warn) 16%, trans
 dialog.send .status a { color: inherit; font-weight: 600; }
 dialog.send .prog { width: 100%; background: var(--chip); }
 dialog.send .prog i { background: var(--accent); }
+.heads { display: flex; flex-direction: column; gap: 8px; }
+.headpick { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 13px; }
+.headpick select { border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 6px 9px; font: 13px var(--f-mono); }
 .mud .field { display: flex; flex-direction: column; gap: 4px; }
 .mud .field > span { font-size: 12.5px; font-weight: 500; display: flex; justify-content: space-between; gap: 8px; }
 .mud .field > span output { font: 500 13px var(--f-mono); }
@@ -1929,7 +1932,17 @@ function renderTools() {
   const c = D.cfg;
   const ids = listCfg(c.filament_settings_id), types = listCfg(c.filament_type), temps = listCfg(c.nozzle_temperature), mvs = listCfg(c.filament_max_volumetric_speed), dens = listCfg(c.filament_density);
   const grams = listCfg(c['filament used [g]']).map(parseFloat);
-  let html = `<p class="note">T numbers are the slicer's logical tools. When you start the print, the U1 maps each one to a physical head (you confirm this on the screen or in Snapmaker Orca's send dialog).</p><div class="tools">`;
+  const used = D.tools.filter(t => t.segs > 0 || t.tcount > 0).map(t => t.t).filter(t => t < 4);
+  let html = '';
+  if (used.length) {
+    html += `<div class="heads"><h3>Print on head</h3><p class="note">Pick the head for each tool. The file is rewritten to match: its tool changes, that head's temperatures and the U1's start-up steps. Send to printer and Muddle then use the changed file.</p>`;
+    used.forEach(t => {
+      html += `<label class="field headpick"><span>T${t} prints on</span><select data-remap="${t}" title="Which of the U1's four heads prints what the slicer made for T${t}. Picking a head another tool uses swaps the two">`
+        + [0, 1, 2, 3].map(h => `<option value="${h}"${h === t ? ' selected' : ''}>T${h} · head ${h + 1}</option>`).join('') + '</select></label>';
+    });
+    html += '</div>';
+  }
+  html += `<p class="note">T numbers are the slicer's logical tools. When you start the print, the U1 maps each one to a physical head (you confirm this on the screen or in Snapmaker Orca's send dialog).</p><div class="tools">`;
   D.tools.filter(t => t.segs > 0 || t.tcount > 0).forEach(t => {
     const hex = D.toolHex[t.t];
     const dn = parseFloat(dens[t.t]) || 1.24;
@@ -1950,6 +1963,7 @@ function renderTools() {
   });
   html += `</div><p class="note">Flow is in mm³/s. The U1 hotend tops out at 32 mm³/s.</p>`;
   $('p-tools').innerHTML = html;
+  $('p-tools').querySelectorAll('[data-remap]').forEach(sel => sel.addEventListener('change', () => remapCurrent(+sel.dataset.remap, +sel.value)));
 }
 
 // ---------- commands ----------
@@ -2768,6 +2782,55 @@ $('mSeedNew').addEventListener('click', () => { $('mSeed').value = 1 + Math.floo
 $('mReset').addEventListener('click', () => { muddleSet(Object.assign({}, MUDDLE_SITE)); request(); });
 $('mSave').addEventListener('click', saveMud);
 muddleSet(muddlePrefs());
+
+// ---------- moving a print to another head ----------
+// Rewrites the G-code so what the slicer made for one tool prints on another head: standalone T commands, the T of
+// M104/M109, EXTRUDER= and the pre-extrude INDEX= of the U1's start-up macros, swapped as a whole (a permutation,
+// so the start-up steps still cover every head), and the per-filament lists in the header so colours and types follow.
+const PER_FILAMENT = new Set(['filament_colour', 'extruder_colour', 'default_filament_colour', 'filament_type', 'filament_settings_id', 'filament_vendor',
+  'filament used [g]', 'filament used [mm]', 'filament used [cm3]', 'filament cost', 'nozzle_temperature', 'nozzle_temperature_initial_layer',
+  'filament_max_volumetric_speed', 'filament_density', 'filament_diameter', 'filament_flow_ratio']);
+function remapGcode(text, map) {  // map[old tool] = new head, a permutation of 0..3
+  const m = (n) => { const k = +n; return k >= 0 && k < 4 ? String(map[k]) : n; };
+  return text.replace(/^[^\n]*/gm, (line) => {
+    if (line[0] === ';') {
+      const k = line.indexOf(' = '), key = k > 2 ? line.slice(2, k) : '';
+      if (!PER_FILAMENT.has(key)) return line;
+      const cr = line.endsWith('\r') ? '\r' : '', val = line.slice(k + 3, line.length - cr.length);
+      const words = /colour|type|settings_id|vendor/.test(key), usageKey = key.startsWith('filament used') || key === 'filament cost';
+      const sep = words || val.includes(';') ? ';' : val.includes(', ') || (usageKey && !val.includes(',')) ? ', ' : ',';  // as Orca writes each list
+      const a = val.split(sep); if (a.length > 4 || !a.length) return line;
+      while (a.length < 4) a.push(usageKey ?  // amounts: the added heads use none
+         a[0].replace(/[\d.]+/, (v) => (0).toFixed((v.split('.')[1] || '').length)) : a[a.length - 1]);
+      const b = new Array(4); for (let i = 0; i < 4; i++) b[map[i]] = a[i];
+      return line.slice(0, k + 3) + b.join(sep) + cr;
+    }
+    const sc = line.indexOf(';'), code = sc >= 0 ? line.slice(0, sc) : line, rest = sc >= 0 ? line.slice(sc) : '';
+    let c = code;
+    if (/^\s*T\d+\s*$/.test(c)) c = c.replace(/T(\d+)/, (_, n) => 'T' + m(n));
+    else if (/^\s*M10[49]\b/.test(c)) c = c.replace(/(\s)T(\d+)\b/, (_, s1, n) => s1 + 'T' + m(n));
+    if (c.includes('EXTRUDER=')) c = c.replace(/\bEXTRUDER=(\d+)\b/g, (_, n) => 'EXTRUDER=' + m(n));
+    if (/^\s*SM_PRINT_PREEXTRUDE_FILAMENT\b/.test(c)) c = c.replace(/\bINDEX=(\d+)\b/, (_, n) => 'INDEX=' + m(n));
+    return c === code ? line : c + rest;
+  });
+}
+async function remapCurrent(from, to) {
+  const doc = cur; if (!doc || !doc.blob || from === to) return;
+  const map = [0, 1, 2, 3]; map[from] = to; map[to] = from;  // swap the two heads
+  const text = await doc.blob.text();
+  if (cur !== doc) return;
+  const out = remapGcode(text, map);
+  const usedNow = D.tools.filter(t => t.segs > 0).map(t => t.t);
+  const stem = doc.name.replace(/\.(gcode|gco|g)$/i, '').replace(/ on T\d$/, '');
+  const name = `${stem}${usedNow.length === 1 ? ` on T${map[usedNow[0]]}` : ` T${from}toT${to}`}.gcode`;
+  stopPreview(false);
+  saveView(doc);
+  if (doc.worker) { doc.worker.terminate(); doc.worker = null; }
+  doc.kind = 'local'; doc.name = name; doc.blob = new File([out], name, { type: 'text/plain' }); doc.sig = 'remap-' + Date.now(); doc.D = null; doc.err = '';
+  idb.put(doc.id, doc.blob);
+  pageLog(`moved to another head: ${stem} T${from} -> T${to}, now ${name}`);
+  activate(doc); parse(doc); flash(doc); saveDocs();
+}
 
 // ---------- calibration, in a dialog in this window ----------
 // The calibration suite (calibration.html) loads once into a frame and stays as it was left between openings.

@@ -91,6 +91,10 @@ Why `localhost` works: the U1's stock `moonraker.conf` lists `*://localhost:*`, 
 - three.js is pinned with integrity hashes, so the browser refuses a modified copy from the CDN.
 - The U1's stock settings let any device on your network control the printer without a login (`trusted_clients`), and allow any page served from `localhost` to call it. Keep the printer on a network only trusted devices use, never forward its ports to the internet, and decline local-network access requests from websites you don't trust.
 
+## Printing on another head
+
+In the **Tools** tab, **Print on head** picks which of the U1's four heads prints each tool, for example a print sliced for T0 printed on T2 (head 3). The open file is rewritten to match, and its tab shows the changed file, named `<name> on T2.gcode`: the T commands, the temperatures set for that head (M104/M109 T), the U1's start-up steps (EXTRUDER= and INDEX= of its SM_PRINT macros) and the per-filament lists in the header (colours, types, amounts) all move together. Picking a head another tool already uses swaps the two, so the start-up steps still cover every head. **Send to printer** and **Muddle** use the changed file.
+
 ## Muddling a print
 
 **Muddle** (top bar, next to Send to printer) muddles the open file the way Yarden's G-code muddler does: in every layer it shuffles the moves and shifts them sideways, so a clean print turns into something like a bird's nest.
