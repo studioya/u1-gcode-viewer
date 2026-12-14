@@ -43,7 +43,7 @@ def _ctx(t, fil, head):
     ctx = {"head": head, "mat": material(fil.get("material")) if fil else None}
     if fil:
         eff = store.effective(fil, head)
-        ctx.update(fil=eff, known=store.known(fil), peers=store.peers(fil), bed=eff["bed_temp"])
+        ctx.update(fil=eff, known=store.known(fil), peers=store.peers(fil), bed=eff["bed_temp"], last=_last(t, fil))
     # every head's filament, for prints sliced by Snapmaker Orca (it wants a filament in each slot)
     ctx["slot_fils"] = [store.effective(store.filament(heads[str(h)]), h) if heads.get(str(h)) else None
                         for h in range(1, 5)]
@@ -54,6 +54,25 @@ def _ctx(t, fil, head):
                 hf[int(h)] = store.effective(_fil(fid), int(h))
         ctx["heads_fil"] = hf
     return ctx
+
+
+def _last(t, fil):
+    """This filament's latest result for a test, with the params of the print it came from and whether the pick
+    was the first or last value offered: {"params", "pick", "edge": "low"/"high"/None}, or None."""
+    hist = store.history()
+    res = next((e for e in reversed(hist) if e.get("kind") == "result" and e.get("test") == t["id"]
+                and store.resolve(e.get("filament") or "") == fil["id"] and "pick" in (e.get("result") or {})), None)
+    pe = res and next((e for e in hist if e.get("kind") == "print" and e["id"] == res["print_id"]), None)
+    if not pe:
+        return None
+    pick, edge = res["result"]["pick"], None
+    try:
+        vals = [o["value"] for o in t["options"](pe.get("params") or {})] if "options" in t else []
+        if len(vals) >= 3:
+            edge = "low" if pick == min(vals) else "high" if pick == max(vals) else None
+    except (ValueError, KeyError, TypeError):
+        pass
+    return {"params": pe.get("params") or {}, "pick": pick, "edge": edge}
 
 
 def options(tid, params):
@@ -124,7 +143,7 @@ def suggest(tid, fid=None, head=None, follow_edge=True):
     head = int(head or (_head_of(fid) if fid else 1) or 1)
     ctx = _ctx(t, fil, head)
     params = t["suggest"](ctx.get("fil"), ctx)
-    if fil and follow_edge:  # the last result was at the edge of its range: suggest the re-run it called for
+    if fil and follow_edge and not t.get("passes"):  # the last result was at the edge: suggest the re-run it called for
         hist = store.history()
         last = next((e for e in reversed(hist) if e.get("kind") == "result" and e.get("test") == tid
                      and store.resolve(e.get("filament") or "") == fil["id"] and "pick" in (e.get("result") or {})), None)
@@ -414,6 +433,10 @@ def rerun_for(pe, pick):
         base = dict(suggest(tid, pe.get("filament"), pe.get("head"), follow_edge=False)["params"])
     except ApiError:
         return None
+    if _test(tid).get("passes"):  # the test plans its own passes from this result (it's recorded by now)
+        return {"side": side, "params": base,
+                "why": f"{pick:g} was the {side} value this print offered, so the best may lie past it. The next "
+                       "print is a coarse pass with the range moved around it."}
     if tid == "cooling":
         span = max(vals) - min(vals)
         a, b = (max(0, pick - span), pick) if low else (pick, min(100, pick + span))
@@ -424,7 +447,7 @@ def rerun_for(pe, pick):
         step = p.get("step") or base.get("step") or 1
         # Two edge picks in a row on the same side: the picks are walking, or the steps are too fine to read.
         # Widen the range and double the step, so the difference between neighbours is easy to see.
-        if streak(pe) >= 2:
+        if streak(pe) >= 2 and not _test(tid).get("passes"):
             half, step = half * 2, step * 2
         a, b = pick - half, pick + half
         if lo_b is not None:

@@ -173,12 +173,23 @@ def flow_options(p):
     return out
 
 
+FLOW_COARSE, FLOW_FINE = 0.03, 0.01  # pass 1: 9 pads 3% apart (±12%); pass 2: 9 pads 1% apart (±4%)
+
+
 def flow_suggest(fil, ctx):
-    a, b, step = ctx["mat"]["ranges"]["flow"]
-    c = ctx["known"].get("flow_ratio") or ctx["peers"].get("flow_ratio")
-    if c:  # second pass: a narrower range around it, in finer steps
-        a, b, step = round(c - 0.04, 3), round(c + 0.04, 3), 0.01
-    return {"start": a, "end": b, "step": step, "design": "spiral"}
+    """Coarse, then fine (Orca's two-pass test, Ellis' 1-2% then 0.5%). A fine pass only follows a coarse pass of
+    this design whose pick was inside its range; anything else (no result yet, an edge pick, a result from the
+    retired square pads) starts with a coarse pass."""
+    last = ctx.get("last")
+    trusted = last and last["params"].get("design") == "spiral"
+    if trusted and not last["edge"] and last["params"].get("step", 1) >= 0.02 - 1e-9:
+        c, step, half = last["pick"], FLOW_FINE, 4 * FLOW_FINE      # pass 2 around the coarse pick
+    elif trusted and not last["edge"]:
+        c, step, half = last["pick"], 0.005, 4 * 0.005              # after a fine pass: only finer if wanted
+    else:
+        c = last["pick"] if trusted and last["edge"] else (ctx["peers"].get("flow_ratio") or ctx["mat"]["flow_ratio"])
+        step, half = FLOW_COARSE, 4 * FLOW_COARSE                   # pass 1
+    return {"start": round(c - half, 3), "end": round(c + half, 3), "step": step, "design": "spiral"}
 
 
 def flow_gen(p, ctx):
@@ -202,9 +213,7 @@ def flow_gen(p, ctx):
     rows = math.ceil(len(flows) / cols)
     r = dia / 2
     n = bottom + sparse + top
-    # Well below the hot end's limit: near max flow the nozzle falls a few % short, which would read as flow.
-    cap = 0.7 * fil["max_volumetric"] / (lw * lh * max(flows))
-    sp = lambda name: min(g.speed(name), cap)
+    sp = g.speed  # real print speeds, held under max flow (Ellis: flow drops off at speed, so tune at the speed you print)
     for k in range(n):
         g.layer(round((k + 1) * lh, 3), lh)
         if k == 0:
@@ -250,11 +259,16 @@ def pa_options(p):
 
 
 def pa_suggest(fil, ctx):
+    """Pass 1 over the material's whole range in 0.005 steps; pass 2, ±0.02 in 0.002 steps, only around a pick from
+    a pattern print that was inside its range (not one from the retired line test, or an edge pick)."""
     a, b, step = ctx["mat"]["ranges"]["pa"]
-    c = ctx["known"].get("pressure_advance")
-    if c is not None:  # second pass: +-0.02 around it in 0.002 steps (Ellis: refine in 0.001-0.002)
-        a, b = around(c, 0.02, 0.002, lo=0)
+    last = ctx.get("last")
+    if last and last["params"].get("design") == "pattern" and not last["edge"]:
+        a, b = around(last["pick"], 0.02, 0.002, lo=0)
         step = 0.002
+    elif last and last["params"].get("design") == "pattern" and last["edge"]:
+        half = (b - a) / 2
+        a, b = around(last["pick"], half, step, lo=0)
     return {"start": a, "end": b, "step": step, "design": "pattern"}
 
 
@@ -680,7 +694,7 @@ TESTS = [
                 "sparse infill under a spiral top, so the first layer doesn't show through.",
      "params": [num("start", "First pad", "", 0.005), num("end", "Last pad", "", 0.005), num("step", "Step", "", 0.005)],
      "result": [{"key": "pick", "label": "Best pad", "type": "pick"}],
-     "sets": "flow_ratio", "options": flow_options, "suggest": flow_suggest, "gen": flow_gen},
+     "sets": "flow_ratio", "options": flow_options, "suggest": flow_suggest, "gen": flow_gen, "passes": True},
     {"id": "pressure_advance", "name": "Pressure advance", "scope": "filament", "order": 3,
      "purpose": "Evens out corners and speed changes. Nested corners, one per value, at real outer-wall speed. "
                 "The U1's own automatic measurement reads low for some filaments and would override the file, so "
@@ -689,7 +703,7 @@ TESTS = [
                 num("step", "Step", "", 0.001)],
      "result": [{"key": "pick", "label": "Sharpest corner", "type": "pick"},
                 num("u1_k", "U1's own K value, if you saw it on the screen or in Fluidd's console", "", 0.001)],
-     "sets": "pressure_advance", "options": pa_options, "suggest": pa_suggest, "gen": pa_gen},
+     "sets": "pressure_advance", "options": pa_options, "suggest": pa_suggest, "gen": pa_gen, "passes": True},
     {"id": "retraction", "name": "Retraction", "scope": "filament", "order": 5,
      "purpose": "Finds the shortest retraction that stops stringing. Starts from none and prints hotter than usual, "
                 "so it strings where a real print might. PETG needs this most.",
