@@ -62,6 +62,19 @@ a.btn { text-decoration: none; color: inherit; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .btn.primary:hover { filter: brightness(1.07); }
 .btn.small { padding: 4px 9px; font-size: 13px; }
+.doctabs { display: flex; align-items: flex-end; gap: 10px; border-bottom: 1px solid var(--line); margin-bottom: -4px; }
+.dtlist { display: flex; gap: 3px; overflow-x: auto; flex: 1; min-width: 0; scrollbar-width: thin; }
+.dt { display: inline-flex; align-items: center; flex: none; max-width: 300px; border: 1px solid var(--line); border-bottom: 0; border-radius: 7px 7px 0 0; background: var(--chip); color: var(--muted); }
+.dt.on { background: var(--panel); color: var(--ink); box-shadow: inset 0 2px 0 var(--accent); }
+.dt .nm { border: 0; background: none; color: inherit; padding: 7px 2px 6px 12px; cursor: pointer; font: 12.5px/1.3 var(--f-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dt .st { color: var(--muted); } .dt .st.bad { color: var(--bad); }
+.dt .x { border: 0; background: none; color: inherit; padding: 3px 7px; margin-right: 4px; cursor: pointer; border-radius: 5px; font-size: 16px; line-height: 1; }
+.dt .x:hover { background: var(--line); }
+.dt.fresh { animation: dtfresh 1.8s ease-out; }
+@keyframes dtfresh { 0%, 30% { background: var(--accent); color: var(--accent-ink); } }
+.live { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; padding: 0 2px 7px; }
+.live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 6px; vertical-align: 1px; }
+.live.off::before { background: var(--muted); opacity: .5; }
 .work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 12px; min-height: 0; }
 .stage-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
 .stage { position: relative; flex: 1; min-height: 420px; background: var(--stage); border-radius: 10px; overflow: hidden; color: var(--stage-ink); }
@@ -232,9 +245,14 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
       <button class="btn" id="sampleBtn" type="button">Load example</button>
       <button class="btn" id="sendBtn" type="button" disabled title="Open your own G-code file to send it">Send to printer</button>
       <label class="btn primary" for="fileInput">Open G-code</label>
-      <input type="file" id="fileInput" accept=".gcode,.gco,.g,.txt" hidden>
+      <input type="file" id="fileInput" accept=".gcode,.gco,.g,.txt" multiple hidden>
     </div>
   </header>
+
+  <nav class="doctabs" aria-label="Open files">
+    <div class="dtlist" id="dtList" role="tablist"></div>
+    <span class="live off" id="liveDot" hidden>Live</span>
+  </nav>
 
   <dialog class="send" id="sendDlg" aria-labelledby="sendTitle">
     <form method="dialog" id="sendForm">
@@ -1523,38 +1541,27 @@ function renderCommands() {
   $('cmdTable').innerHTML = html;
 }
 
-// ---------- loading ----------
-let worker = null;
-function startWorker() {
-  if (worker) worker.terminate();
-  const blob = new Blob([$('worker-src').textContent], { type: 'text/javascript' });
-  worker = new Worker(URL.createObjectURL(blob));
-  return worker;
-}
+// ---------- open files: one tab each ----------
+// Every open file is a tab ("doc"). A tab keeps its file, its parsed moves and how it was being looked at
+// (layers, move, camera, hidden tools and features, side panel), so switching tabs loses nothing. The list
+// of tabs is kept in this browser: files from the U1 jobs folder are read again from there, and files
+// opened from disk are kept in IndexedDB, so a reload brings every tab back.
+function newWorker() { return new Worker(URL.createObjectURL(new Blob([$('worker-src').textContent], { type: 'text/javascript' }))); }
 function showLoading(on, title) { $('loading').hidden = !on; if (title) $('loadTitle').textContent = title; }
 // ?file=<name>&send=1 (from the calibration page's Send to printer button): open the send dialog once the file is in
-let pendingSend = new URLSearchParams(location.search).get('send') === '1';
-function load(source, name, sample) {
-  setPlaying(false);
-  isSample = sample; srcBlob = source instanceof Blob ? source : new Blob([source]);
-  showLoading(true, sample ? 'Building the example print' : `Reading ${name}`);
-  $('progBar').style.width = '0%'; $('progText').textContent = '';
-  const w = startWorker();
-  const t0 = performance.now();
-  w.onmessage = (ev) => {
-    const m = ev.data;
-    if (m.type === 'progress') { $('progBar').style.width = (100 * m.done / m.total).toFixed(1) + '%'; $('progText').textContent = `${fmtBytes(m.done)} of ${fmtBytes(m.total)} · ${fmtInt(m.segs)} moves`; return; }
-    if (m.type === 'error') { $('loadTitle').innerHTML = `<span class="err">Couldn't read this file: ${esc(m.message)}. Check that it's a plain-text .gcode file.</span>`; $('progText').textContent = ''; return; }
-    if (m.type === 'done') {
-      try { onLoaded(m, name, srcBlob.size, performance.now() - t0); }
-      catch (e) { $('loadTitle').innerHTML = `<span class="err">Couldn't display this file: ${esc(e.message)}</span>`; console.error(e); }
-    }
-  };
-  w.onerror = (e) => { $('loadTitle').innerHTML = `<span class="err">The reader stopped: ${esc(e.message || 'unknown error')}</span>`; };
-  if (sample) w.postMessage({ text: source }); else w.postMessage({ file: source });
-}
-function onLoaded(m, name, size, ms) {
-  D = m; D.name = name; D.size = size; D.parseMs = ms;
+const bootParams = new URLSearchParams(location.search);
+let pendingSend = bootParams.get('send') === '1' ? bootParams.get('file') : null;
+const SAMPLE_NAME = 'example-two-colour-vase.gcode', DOCS_KEY = 'u1v-docs', KEEP_PARSED = 4;
+const docs = []; let cur = null, docSeq = 1;
+const idb = (() => {
+  let db;
+  const open = () => db || (db = new Promise((res, rej) => { const r = indexedDB.open('u1v', 1); r.onupgradeneeded = () => r.result.createObjectStore('files'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  const run = (mode, fn) => open().then(d => new Promise((res, rej) => { const t = d.transaction('files', mode); const q = fn(t.objectStore('files')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }));
+  return { get: (k) => run('readonly', s => s.get(k)).catch(() => null), put: (k, v) => run('readwrite', s => s.put(v, k)).catch(() => {}), del: (k) => run('readwrite', s => s.delete(k)).catch(() => {}) };
+})();
+
+function prepare(m, name, size, ms) {
+  const D = m; D.name = name; D.size = size; D.parseMs = ms;
   D.ptsView = new Float32Array(m.pts, 0, (m.n + 1) * 3); D.metaView = new Uint8Array(m.meta, 0, m.n * 4); D.sfView = new Uint16Array(m.sf, 0, m.n * 2);
   D.timView = new Float32Array(m.tim, 0, m.n); D.lnoView = new Uint32Array(m.lno, 0, m.n); D.offView = new Float64Array(m.off, 0, m.n);
   D.generator = m.hdr.generator || '';
@@ -1566,27 +1573,228 @@ function onLoaded(m, name, size, ms) {
   D.firstLayerOf = new Int32Array(32).fill(-1); D.lastLayerOf = new Int32Array(32).fill(-1);
   for (let i = 1; i < m.lStart.length; i++) { const mk = m.lMask[i]; for (let t = 0; t < 32; t++) if (mk & (1 << t)) { if (D.firstLayerOf[t] < 0) D.firstLayerOf[t] = i; D.lastLayerOf[t] = i; } }
   D.towerTop = 0; for (let i = 0; i < m.n; i++) { if (D.metaView[i * 4 + 1] === 17 && D.metaView[i * 4 + 2] === 0) { const z = D.ptsView[(i + 1) * 3 + 2]; if (z > D.towerTop) D.towerTop = z; } }
+  return D;
+}
+// read a tab's file into moves, in a worker of its own, so several tabs can load at once
+function parse(doc) {
+  if (doc.worker) doc.worker.terminate();
+  doc.D = null; doc.err = ''; doc.prog = null;
+  const w = doc.worker = newWorker(), t0 = performance.now();
+  const fail = (msg) => { w.terminate(); if (doc.worker === w) doc.worker = null; doc.err = msg; if (doc === cur) showProgress(doc); renderDocTabs(); };
+  w.onmessage = (ev) => {
+    const m = ev.data;
+    if (m.type === 'progress') { doc.prog = m; if (doc === cur) showProgress(doc); return; }
+    if (m.type === 'error') return fail(`Couldn't read this file: ${m.message}. Check that it's a plain-text .gcode file.`);
+    if (m.type === 'done') {
+      w.terminate(); doc.worker = null;
+      try { doc.D = prepare(m, doc.name, doc.blob.size, performance.now() - t0); }
+      catch (e) { console.error(e); return fail(`Couldn't display this file: ${e.message}`); }
+      if (doc === cur) display(doc); else renderDocTabs();
+    }
+  };
+  w.onerror = (e) => fail(`The reader stopped: ${e.message || 'unknown error'}`);
+  if (doc.kind === 'sample') w.postMessage({ text: doc.text }); else w.postMessage({ file: doc.blob });
+  if (doc === cur) showProgress(doc);
+  renderDocTabs();
+}
+function showProgress(doc) {
+  $('fileLine').textContent = doc.kind === 'sample' ? 'Example print' : doc.name;
+  if (doc.err) { showLoading(true); $('loadTitle').innerHTML = `<span class="err">${esc(doc.err)}</span>`; $('progText').textContent = ''; $('progBar').style.width = '0%'; return; }
+  showLoading(true, doc.kind === 'sample' ? 'Building the example print' : doc.blob ? `Reading ${doc.name}` : `Fetching ${doc.name}`);
+  const m = doc.prog;
+  $('progBar').style.width = m ? (100 * m.done / m.total).toFixed(1) + '%' : '0%';
+  $('progText').textContent = m ? `${fmtBytes(m.done)} of ${fmtBytes(m.total)} · ${fmtInt(m.segs)} moves` : '';
+}
+const currentPanel = () => tabs.find(t => !$('p-' + t).hidden) || 'summary';
+// remember how a tab is being looked at; only the tab on screen can be asked
+function saveView(doc) {
+  if (!doc || doc !== cur || !doc.D || D !== doc.D || !camera) return;
+  const L = D.lStart.length - 1, cnt = layerEnd(state.lmax) - D.lStart[state.lmax];
+  doc.view = { lmin: state.lmin, lmax: state.lmax, mv: state.mv, full: state.lmax === L && state.mv >= cnt,
+    cam: camera.position.toArray(), target: controls.target.toArray(), near: camera.near, far: camera.far,
+    toolOn: Array.from(toolOn), typeOn: Array.from(typeOn), panel: currentPanel() };
+}
+// put a parsed tab on screen, as it was left
+function display(doc) {
+  D = doc.D; srcBlob = doc.blob; isSample = doc.kind === 'sample'; doc.used = performance.now();
   buildScene();
-  $('fileLine').textContent = `${name} · ${fmtBytes(size)} · read in ${fmtNum(ms / 1000, 1)} s`;
+  const v = doc.view;
+  if (v && v.toolOn) { toolOn.set(v.toolOn.slice(0, 32)); typeOn.set(v.typeOn.slice(0, 24)); }
+  $('fileLine').textContent = `${D.name} · ${fmtBytes(D.size)} · read in ${fmtNum(D.parseMs / 1000, 1)} s`;
   $('sampleBanner').hidden = !isSample;
   $('sendBtn').disabled = isSample; $('sendBtn').title = isSample ? 'Open your own G-code file to send it' : 'Upload this file to your printer through Moonraker';
   renderSummary(); renderChecks(); renderTools(); renderCommands(); drawLegend();
-  const L = m.lStart.length - 1;
+  const L = D.lStart.length - 1;
   lmin.max = String(L); lmax.max = String(L);
-  state.lmin = 0; setLayers(0, L);
-  fitView('iso');
+  if (v) {
+    // a file that changed under an open tab keeps its view; if the whole print was showing, it still is
+    if (v.full) { state.lmin = Math.min(v.lmin, L); setLayers(state.lmin, L); }
+    else { state.mv = v.mv; state.lmin = Math.min(v.lmin, L); setLayers(state.lmin, Math.min(v.lmax, L), true); }
+    if (v.cam) {
+      camera.position.fromArray(v.cam); controls.target.fromArray(v.target);
+      camera.near = v.near; camera.far = v.far; camera.updateProjectionMatrix(); controls.update(); needsRender = true;
+    } else fitView('iso');
+    if (v.panel && tabs.includes(v.panel)) showTab(v.panel);
+  } else { state.lmin = 0; setLayers(0, L); fitView('iso'); }
   showLoading(false);
-  if (pendingSend && !isSample) { pendingSend = false; openSend(); }
+  renderDocTabs();
+  if (pendingSend && doc.kind === 'jobs' && doc.name === pendingSend) { pendingSend = null; openSend(); }
+}
+// get a tab ready to show: read its file, fetch it from the jobs folder, or build the example
+function ensure(doc) {
+  if (doc.D || doc.worker || doc.err || doc.fetching) return;
+  if (doc.blob) parse(doc);
+  else if (doc.kind === 'jobs') fetchJob(doc);
+  else if (doc.kind === 'sample') { doc.text = makeSample(); doc.blob = new Blob([doc.text]); parse(doc); }
+}
+function activate(doc) {
+  if (cur && cur !== doc) saveView(cur);
+  setPlaying(false);
+  cur = doc; doc.used = performance.now();
+  if (doc.D) display(doc); else { showProgress(doc); ensure(doc); }
+  // only a few tabs keep their parsed moves in memory; the rest read their file again when shown
+  docs.filter(d => d.D && d !== cur).sort((a, b) => b.used - a.used).slice(KEEP_PARSED - 1).forEach(d => { d.D = null; });
+  renderDocTabs(); saveDocs();
+}
+function addDoc(o) {
+  // an example nobody asked for makes way for the first real file
+  if (o.kind !== 'sample' && docs.length === 1 && docs[0].kind === 'sample' && !docs[0].asked) closeDoc(docs[0], true);
+  const doc = Object.assign({ id: docSeq++, D: null, view: null, err: '', blob: null, sig: '' }, o);
+  docs.push(doc);
+  return doc;
+}
+function closeDoc(doc, quiet) {
+  const i = docs.indexOf(doc); if (i < 0) return;
+  if (doc.worker) doc.worker.terminate();
+  docs.splice(i, 1);
+  if (doc.kind === 'local') idb.del(doc.id);
+  if (doc === cur) { cur = null; if (!quiet) { const next = docs[i] || docs[i - 1]; if (next) activate(next); else openSample(false); } }
+  if (!quiet) { renderDocTabs(); saveDocs(); }
+}
+function flash(doc) { doc.fresh = true; renderDocTabs(); clearTimeout(doc.freshT); doc.freshT = setTimeout(() => { doc.fresh = false; renderDocTabs(); }, 1800); }
+function openSample(asked) {
+  let doc = docs.find(d => d.kind === 'sample');
+  if (!doc) doc = addDoc({ kind: 'sample', name: SAMPLE_NAME });
+  if (asked) doc.asked = true;
+  activate(doc);
+}
+// a file from disk (Open G-code or drag and drop); the same file name again updates its tab
+function openLocal(file) {
+  const sig = `${file.size}-${file.lastModified}`;
+  let doc = docs.find(d => d.kind === 'local' && d.name === file.name);
+  if (doc && doc.sig === sig && (doc.D || doc.worker)) { activate(doc); return; }
+  if (!doc) doc = addDoc({ kind: 'local', name: file.name });
+  if (doc === cur) saveView(doc);
+  doc.blob = file; doc.sig = sig; doc.D = null; doc.err = '';
+  idb.put(doc.id, file);
+  activate(doc); parse(doc); flash(doc);
+}
+// a file from the U1 jobs folder, by name; sig says which version (it changes whenever the file does)
+const handled = new Set();
+function openJob(name, sig) {
+  let doc = docs.find(d => d.kind === 'jobs' && d.name === name);
+  if (doc && sig && doc.sig === sig && !doc.err) { activate(doc); flash(doc); return; }
+  if (doc && doc.fetching) { doc.wantSig = sig; activate(doc); return; }
+  if (!doc) doc = addDoc({ kind: 'jobs', name });
+  if (doc === cur) saveView(doc);
+  doc.err = '';
+  activate(doc);
+  fetchJob(doc, true);
+}
+async function fetchJob(doc, isNew) {
+  doc.fetching = true; doc.err = '';
+  if (doc === cur) showProgress(doc);
+  renderDocTabs();
+  try {
+    const r = await fetch('jobs/' + encodeURIComponent(doc.name), { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status === 404 ? 'it isn\'t in the U1 jobs folder' : 'the server answered ' + r.status);
+    const b = await r.blob();
+    if (!docs.includes(doc)) return;
+    if (doc === cur) saveView(doc);
+    doc.blob = new File([b], doc.name, { type: 'text/plain' }); doc.sig = r.headers.get('X-U1-Sig') || '';
+    doc.fetching = false;
+    parse(doc);
+    if (isNew) flash(doc);
+    if (doc.wantSig && doc.sig && doc.wantSig !== doc.sig) { doc.wantSig = ''; fetchJob(doc, true); }
+    doc.wantSig = '';
+  } catch (e) {
+    doc.fetching = false;
+    doc.err = `Couldn't open ${doc.name}: ${e.message}. Use Open G-code instead.`;
+    if (doc === cur) showProgress(doc);
+    renderDocTabs();
+  }
+}
+function renderDocTabs() {
+  const el = $('dtList');
+  el.innerHTML = docs.map(d => {
+    const busy = d.worker || d.fetching, label = d.kind === 'sample' ? 'Example' : d.name.replace(/\.(gcode|gco|g)$/i, '');
+    const where = d.kind === 'jobs' ? ' · U1 jobs folder' : d.kind === 'local' ? ' · opened from this computer' : '';
+    return `<div class="dt${d === cur ? ' on' : ''}${d.fresh ? ' fresh' : ''}">`
+      + `<button type="button" class="nm" role="tab" data-doc="${d.id}" aria-selected="${d === cur}" title="${esc(d.name + where)}">${esc(label)}${busy ? '<span class="st"> · reading</span>' : d.err ? '<span class="st bad"> · didn\'t open</span>' : ''}</button>`
+      + `<button type="button" class="x" data-close="${d.id}" aria-label="Close ${esc(label)}" title="Close this tab">×</button></div>`;
+  }).join('');
+  const byId = (id) => docs.find(d => d.id === +id);
+  el.querySelectorAll('[data-doc]').forEach(b => {
+    b.addEventListener('click', () => { const d = byId(b.dataset.doc); if (d && d !== cur) activate(d); });
+    b.addEventListener('auxclick', (e) => { if (e.button === 1) { const d = byId(b.dataset.doc); if (d) closeDoc(d); } });
+  });
+  el.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => { const d = byId(b.dataset.close); if (d) closeDoc(d); }));
+  const on = el.querySelector('.dt.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function saveDocs() {
+  saveView(cur);
+  try { localStorage.setItem(DOCS_KEY, JSON.stringify({ active: cur ? cur.id : 0, docs: docs.map(d => ({ id: d.id, kind: d.kind, name: d.name, sig: d.kind === 'local' ? d.sig : '', view: d.view, asked: !!d.asked })) })); } catch (e) {}
+}
+setInterval(saveDocs, 4000);
+addEventListener('pagehide', saveDocs);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveDocs(); });
+// bring back the tabs this browser had open; returns the one that was showing
+async function restoreDocs() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(DOCS_KEY) || 'null'); } catch (e) {}
+  if (!saved || !Array.isArray(saved.docs)) return null;
+  for (const s of saved.docs) {
+    if (!s || !s.name || !['jobs', 'local', 'sample'].includes(s.kind)) continue;
+    const o = { id: s.id, kind: s.kind, name: s.name, view: s.view || null, asked: !!s.asked, sig: s.sig || '', D: null, err: '', blob: null };
+    if (s.kind === 'local') { o.blob = await idb.get(s.id); if (!o.blob) continue; }
+    docs.push(o);
+    docSeq = Math.max(docSeq, (+s.id || 0) + 1);
+  }
+  return docs.find(d => d.id === saved.active) || docs[docs.length - 1] || null;
+}
+// the live link: the launcher tells every open window when a G-code file should come up (a Claude
+// session wrote or changed one in the U1 jobs folder, or asked to show it)
+function connectLive() {
+  if (!location.protocol.startsWith('http') || !window.EventSource) return;
+  const dot = $('liveDot');
+  // a launcher window says so (?w=1, kept across reloads), so the launcher opens a window of its own when only
+  // other pages, like Claude's browser pane, have the viewer open
+  let isWindow = bootParams.get('w') === '1';
+  try { if (isWindow) sessionStorage.setItem('u1v-w', '1'); else isWindow = sessionStorage.getItem('u1v-w') === '1'; } catch (e) {}
+  const es = new EventSource('api/live/events' + (isWindow ? '?w=1' : ''));
+  es.onopen = () => { dot.hidden = false; dot.classList.remove('off'); dot.title = 'Connected: files Claude makes or changes open here in their own tab'; };
+  es.onerror = () => {
+    if (es.readyState === EventSource.CLOSED) { dot.hidden = true; return; }  // not served by the launcher
+    dot.classList.add('off'); dot.title = 'Reconnecting to the viewer\'s server…';
+  };
+  es.onmessage = (e) => {
+    let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+    if (m.type !== 'open' || !m.name) return;
+    const key = m.name + '|' + (m.sig || '');
+    if (handled.has(key)) return;  // already shown (the server repeats recent files to windows that just connected)
+    handled.add(key);
+    openJob(m.name, m.sig || '');
+  };
 }
 
 // ---------- file input & drag-and-drop ----------
-$('fileInput').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; if (f) load(f, f.name, false); e.target.value = ''; });
-$('sampleBtn').addEventListener('click', () => load(makeSample(), 'example-two-colour-vase.gcode', true));
+$('fileInput').addEventListener('change', (e) => { Array.from(e.target.files || []).forEach(openLocal); e.target.value = ''; });
+$('sampleBtn').addEventListener('click', () => openSample(true));
 let dragDepth = 0;
 window.addEventListener('dragenter', (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) { dragDepth++; $('drop').hidden = false; e.preventDefault(); } });
 window.addEventListener('dragover', (e) => { e.preventDefault(); });
 window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $('drop').hidden = true; });
-window.addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; $('drop').hidden = true; const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) load(f, f.name, false); });
+window.addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; $('drop').hidden = true; Array.from((e.dataTransfer && e.dataTransfer.files) || []).forEach(openLocal); });
 
 // ---------- send to printer (Moonraker, the API behind Fluidd) ----------
 // Uploads the open file with POST /server/files/upload, the same request Fluidd makes.
@@ -1940,17 +2148,16 @@ if (!glOk || typeof THREE === 'undefined') {
 } else {
   initGL();
   try { const t = localStorage.getItem('u1v-tab'); if (t && tabs.includes(t)) showTab(t); } catch (e) {}
-  // ?file=<name> opens a G-code file from the launcher's "U1 jobs" folder (served at /jobs/<name>)
-  const wanted = new URLSearchParams(location.search).get('file');
-  if (wanted) {
-    showLoading(true, `Fetching ${wanted}`);
-    fetch('jobs/' + encodeURIComponent(wanted), { cache: 'no-store' })
-      .then(r => { if (!r.ok) throw new Error(r.status === 404 ? 'it isn\'t in the U1 jobs folder' : 'the server answered ' + r.status); return r.blob(); })
-      .then(b => load(new File([b], wanted, { type: 'text/plain' }), wanted, false))
-      .catch(e => { $('loadTitle').innerHTML = `<span class="err">Couldn't open ${esc(wanted)}: ${esc(e.message)}. Use Open G-code instead.</span>`; });
-  } else {
-    load(makeSample(), 'example-two-colour-vase.gcode', true);
-  }
+  // ?file=<name> opens a G-code file from the launcher's "U1 jobs" folder (served at /jobs/<name>) in a tab;
+  // the tabs this browser had open come back too
+  const wanted = bootParams.get('file');
+  restoreDocs().then((last) => {
+    if (wanted) openJob(wanted, '');
+    else if (last) activate(last);
+    else openSample(false);
+    connectLive();
+    if (location.search) history.replaceState(null, '', location.pathname);  // a reload brings back the tabs, not the same file again
+  });
 }
 })();
 </script>
@@ -1963,7 +2170,7 @@ if (!glOk || typeof THREE === 'undefined') {
   const root = document.querySelector('.app');
   if (!root) return;
   const W = /[\p{L}\p{N}]{2,}/u; // a word has two letters or digits in a row, so units (°C) and versions (2.3.1) ride with the word before
-  const skip = 'svg,script,style,.sk-tag,.sk-tape,button,select,option,input,textarea,.stage,.code,.hud,.legend,canvas,.file,.mono,td.mono';
+  const skip = '.doctabs,svg,script,style,.sk-tag,.sk-tape,button,select,option,input,textarea,.stage,.code,.hud,.legend,canvas,.file,.mono,td.mono';
   function glue(el) {
     const nodes = [], tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let n; while ((n = tw.nextNode())) if (!n.parentElement.closest(skip)) nodes.push(n);

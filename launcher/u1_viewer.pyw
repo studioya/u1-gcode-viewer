@@ -21,13 +21,26 @@ browser pane a Claude chat session drives) can still send prints this way.
 /relay/discover scans this computer's local network for Moonraker printers, for when the
 printer's address changes.
 
+The live link lets any Claude session put G-code in front of Yarden in the viewer window that's
+already open. The server watches the U1 jobs folders: when a G-code file there is new or changed,
+every open viewer window gets it through /api/live/events and shows it in its own tab (a changed
+file updates its tab in place). If no viewer window is open, one opens. A session on this computer
+can also say "show this file" directly:
+
+    python u1_viewer.pyw --show "<path to print.gcode>"
+
+which copies the file into the U1 jobs folder if it isn't there, starts the server if needed, and
+brings the file up in the window.
+
 Only the Python standard library is used.
 """
 import http.client
 import ipaddress
 import json
 import os
+import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -201,6 +214,116 @@ def message(text, error=False):
         print(text, file=sys.stderr)
 
 
+# ---------- live link ----------
+def job_path(name):
+    """The file a jobs-folder name stands for, or None. The first folder that has it wins."""
+    if not JOB_NAME.match(name) or ".." in name:
+        return None
+    return next((p for p in (os.path.join(d, name) for d in JOBS_DIRS) if os.path.isfile(p)), None)
+
+
+def job_sig(path):
+    """Changes whenever the file does. The viewer compares it to tell a new version from the same one."""
+    st = os.stat(path)
+    return f"{st.st_size}-{st.st_mtime_ns}"
+
+
+class Live:
+    """Tells every open viewer window when a G-code file should come up, and watches the jobs folders."""
+    BACKLOG_SECONDS = 20  # a window that connects this soon after an announcement still gets it
+    POLL_SECONDS = 1.0
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.clients = []           # (queue, is_window) per open viewer page; is_window: a launcher window, not
+                                    # some other browser (like Claude's browser pane) that has the page open
+        self.backlog = []           # (time, event) of recent announcements
+        self.seen = {}              # name -> sig, as last announced or found
+        self.quiet = threading.Lock()  # held while the calibration suite writes its own files
+        self.window_opened = 0.0
+
+    def connect(self, is_window):
+        q = queue.Queue()
+        with self.lock:
+            self.clients.append((q, is_window))
+            now = time.monotonic()
+            for t, ev in self.backlog:
+                if now - t < self.BACKLOG_SECONDS:
+                    q.put(ev)
+        return q
+
+    def disconnect(self, q):
+        with self.lock:
+            self.clients = [c for c in self.clients if c[0] is not q]
+
+    def windows(self):
+        with self.lock:
+            return len(self.clients)
+
+    def announce(self, name, sig, port):
+        """Send the file to every open page; open a window if no launcher window is open. Returns
+        (pages it went to, whether a window was opened)."""
+        ev = {"type": "open", "name": name, "sig": sig}
+        with self.lock:
+            now = time.monotonic()
+            self.backlog = [(t, e) for t, e in self.backlog if now - t < self.BACKLOG_SECONDS and e["name"] != name]
+            self.backlog.append((now, ev))
+            for q, _ in self.clients:
+                q.put(ev)
+            n = len(self.clients)
+            opened = not any(w for _, w in self.clients) and now - self.window_opened > self.BACKLOG_SECONDS
+            if opened:
+                self.window_opened = now
+        if opened:  # the new window picks up the rest of the backlog when it connects
+            open_window(f"http://localhost:{port}/?file=" + urllib.parse.quote(name))
+        return n, opened
+
+    def scan(self):
+        out = {}
+        for d in JOBS_DIRS:
+            try:
+                entries = list(os.scandir(d))
+            except OSError:
+                continue
+            for e in entries:
+                if e.name not in out and JOB_NAME.match(e.name):
+                    try:
+                        if e.is_file():
+                            st = e.stat()
+                            out[e.name] = f"{st.st_size}-{st.st_mtime_ns}"
+                    except OSError:
+                        pass
+        return out
+
+    def mark_seen(self):
+        """Take the folders as they are now, without announcing anything (after the calibration suite writes)."""
+        self.seen = self.scan()
+
+    def watch(self, port):
+        """Announce a file once it's new or changed and has stayed the same for a poll, so a file still
+        being written isn't shown half done."""
+        with self.quiet:
+            self.mark_seen()
+        prev = dict(self.seen)
+        while True:
+            time.sleep(self.POLL_SECONDS)
+            with self.quiet:
+                now = self.scan()
+                for name, sig in now.items():
+                    if self.seen.get(name) != sig and prev.get(name) == sig and not sig.startswith("0-"):
+                        self.seen[name] = sig
+                        try:
+                            self.announce(name, sig, port)
+                        except Exception:
+                            pass
+                for name in [n for n in self.seen if n not in now]:
+                    del self.seen[name]
+            prev = now
+
+
+live = Live()
+
+
 # ---------- server ----------
 last_request = time.monotonic()
 
@@ -223,22 +346,23 @@ class Handler(SimpleHTTPRequestHandler):
         return super().send_head()
 
     def send_job(self, name):
-        if not JOB_NAME.match(name) or ".." in name:
-            self.send_error(404)
-            return None
-        full = next((p for p in (os.path.join(d, name) for d in JOBS_DIRS) if os.path.isfile(p)), None)
+        full = job_path(name)
         if full is None:
             self.send_error(404)
             return None
         f = open(full, "rb")
+        st = os.fstat(f.fileno())
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+        self.send_header("Content-Length", str(st.st_size))
+        self.send_header("X-U1-Sig", f"{st.st_size}-{st.st_mtime_ns}")
         self.end_headers()
         return f
 
     # ----- printer relay and calibration API -----
     def do_GET(self):
+        if self.path.split("?", 1)[0] == "/api/live/events":
+            return self.live_events()
         if self.path.startswith("/relay/"):
             return self.relay("GET")
         if self.path.startswith("/api/cal/"):
@@ -246,11 +370,65 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if self.path.split("?", 1)[0] == "/api/live/open":
+            return self.live_open()
         if self.path.startswith("/relay/"):
             return self.relay("POST")
         if self.path.startswith("/api/cal/"):
             return self.calibration("POST")
         self.send_error(405)
+
+    def local_host(self):
+        port = self.server.server_address[1]
+        return self.headers.get("Host") in {f"localhost:{port}", f"127.0.0.1:{port}"}
+
+    def live_events(self):
+        """A server-sent event stream: one "open" event per file to show. Open windows keep it open."""
+        if not self.local_host():
+            return self.relay_error(403, "Only the viewer on this computer can listen.")
+        q = live.connect("w=1" in self.path.partition("?")[2].split("&"))
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b"retry: 2000\n\n")
+            self.wfile.flush()
+            while True:
+                try:
+                    ev = q.get(timeout=15)
+                    self.wfile.write(b"data: " + json.dumps(ev).encode() + b"\n\n")
+                except queue.Empty:
+                    self.wfile.write(b": still here\n\n")
+                self.wfile.flush()
+        except OSError:
+            pass
+        finally:
+            live.disconnect(q)
+
+    def live_open(self):
+        """POST {"file": "<name in the U1 jobs folder>"} brings that file up in the viewer windows."""
+        global last_request
+        last_request = time.monotonic()
+        if not self.from_this_page("X-U1-Live"):
+            return self.relay_error(403, "Only programs on this computer can open files in the viewer.")
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            name = str(json.loads(self.rfile.read(min(length, 100_000)) or b"{}").get("file") or "")
+        except (ValueError, AttributeError):
+            return self.relay_error(400, 'Send JSON like {"file": "print.gcode"}.')
+        full = job_path(name)
+        if full is None:
+            return self.relay_error(404, f"{name!r} isn't in the U1 jobs folder.")
+        sig = job_sig(full)
+        live.seen[name] = sig  # the folder watcher needn't announce it again
+        windows, opened = live.announce(name, sig, self.server.server_address[1])
+        body = json.dumps({"file": name, "windows": windows, "opened_window": opened}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def from_this_page(self, header):
         """Only pages served here may call the relay or the calibration API: a custom header makes browsers
@@ -275,7 +453,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.relay_error(413, "Too big.")
             body = json.loads(self.rfile.read(length) or b"{}") if method == "POST" else {}
             cal_api.set_jobs_dir(next((d for d in JOBS_DIRS if os.path.isdir(d)), JOBS))
-            out = cal_api.handle(method, self.path.split("?", 1)[0], body)
+            with live.quiet:  # files the calibration suite writes don't pop up as tabs
+                try:
+                    out = cal_api.handle(method, self.path.split("?", 1)[0], body)
+                finally:
+                    live.mark_seen()
             status = 200
         except cal_api.ApiError as e:
             out, status = {"error": {"message": str(e)}}, 400
@@ -378,6 +560,7 @@ def start_server(ports=PORTS):
         except OSError:
             continue  # port taken by something else
         threading.Thread(target=srv.serve_forever, daemon=True).start()
+        threading.Thread(target=live.watch, args=(port,), daemon=True).start()
         if chamber:
             chamber.start()  # logs the chamber temperature during calibration prints
         return port, srv
@@ -397,6 +580,8 @@ def find_browser():
 def open_window(url):
     exe = find_browser()
     if exe:
+        # w=1 marks the page as a launcher window, so the live link knows a window is open
+        url += ("&" if "?" in url else "?") + "w=1"
         subprocess.Popen([exe, f"--app={url}", "--window-size=1400,900"], close_fds=True)
     else:
         webbrowser.open(url)
@@ -469,8 +654,60 @@ def uninstall():
     return 0
 
 
+# ---------- --show: bring a file up in the open viewer ----------
+def running_port():
+    return next((p for p in PORTS if viewer_running(p)), None)
+
+
+def show(path):
+    """Copy the file into the U1 jobs folder if needed, make sure the server runs, and show the file."""
+    path = os.path.abspath(path)
+    name = os.path.basename(path)
+    if not os.path.isfile(path):
+        print(f"No such file: {path}", file=sys.stderr)
+        return 1
+    if not JOB_NAME.match(name):
+        print(f"The viewer opens .gcode, .gco and .g files with plain names, not {name!r}.", file=sys.stderr)
+        return 1
+    if os.path.normcase(job_path(name) or "") != os.path.normcase(path):
+        os.makedirs(JOBS, exist_ok=True)
+        dest = os.path.join(JOBS, name)
+        shutil.copyfile(path, dest)
+        print(f"Copied it to {dest}")
+    port = running_port()
+    if port is None:  # start the background server, the same one that runs at sign-in
+        pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+        subprocess.Popen([pyw if os.path.isfile(pyw) else sys.executable, os.path.abspath(__file__), "--serve"],
+                         close_fds=True, creationflags=0x08000000)
+        for _ in range(40):
+            time.sleep(0.25)
+            if (port := running_port()) is not None:
+                break
+        else:
+            print("The viewer's server didn't start.", file=sys.stderr)
+            return 1
+    req = urllib.request.Request(f"http://localhost:{port}/api/live/open", data=json.dumps({"file": name}).encode(),
+                                 headers={"Content-Type": "application/json", "X-U1-Live": "1"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            out = json.loads(r.read())
+    except Exception as e:
+        print(f"The viewer didn't take it: {e}", file=sys.stderr)
+        return 1
+    where = ("opened a new viewer window" if out.get("opened_window") else
+             f"sent to {out['windows']} open viewer page" + ("s" if out["windows"] != 1 else ""))
+    print(f"{name}: {where}, at http://localhost:{port}/?file={urllib.parse.quote(name)}")
+    return 0
+
+
 # ---------- main ----------
 def main():
+    if "--show" in sys.argv:
+        i = sys.argv.index("--show")
+        if i + 1 >= len(sys.argv):
+            print("Usage: python u1_viewer.pyw --show <file.gcode>", file=sys.stderr)
+            return 2
+        return show(sys.argv[i + 1])
     if "--install" in sys.argv:
         return install()
     if "--uninstall" in sys.argv:
@@ -495,7 +732,7 @@ def main():
     open_window(f"http://localhost:{port}/")
     if srv is None:
         return 0  # another copy is already serving; it keeps running
-    while time.monotonic() - last_request < IDLE_EXIT_SECONDS or (chamber and chamber.current()):
+    while time.monotonic() - last_request < IDLE_EXIT_SECONDS or (chamber and chamber.current()) or live.windows():
         time.sleep(30)
     srv.shutdown()
     return 0

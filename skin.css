@@ -321,3 +321,7 @@ fieldset.colours { border: 1px solid var(--rule-hand); border-radius: 0; backgro
 .chipc[aria-checked="true"], .chipc.custom.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); background: var(--surface-birch); }
 .idline code { font: 500 13px var(--f-mono); }
 .idline .err::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--status-laser); box-shadow: 0 0 0 3px rgba(229, 50, 43, .18); }
+
+/* ---------- file tabs: square, like the rest ---------- */
+.dt { border-radius: 0; border-color: var(--rule-hand); }
+.dt .x { border-radius: 0; }
