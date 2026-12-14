@@ -84,8 +84,8 @@ def documents_dirs():
 
 # Files are looked up in every candidate folder; the first is where --install creates it.
 JOBS_DIRS = [os.path.join(d, "U1 jobs") for d in documents_dirs()]
-if os.environ.get("U1_JOBS_DIR"):  # for testing: keep test files out of the real folder
-    JOBS_DIRS.insert(0, os.environ["U1_JOBS_DIR"])
+if os.environ.get("U1_JOBS_DIR"):  # for testing: this folder only, so a test copy never sees or reacts to the real one
+    JOBS_DIRS = [os.environ["U1_JOBS_DIR"]]
 JOBS = JOBS_DIRS[0]
 JOB_NAME = re.compile(r"^[^/\\:*?\"<>|]+\.(gcode|gco|g)$", re.IGNORECASE)
 
@@ -215,6 +215,25 @@ def message(text, error=False):
 
 
 # ---------- live link ----------
+# ---------- log ----------
+# launcher/viewer.log: what the server and the viewer windows did, with the time, so "what closed my tab?" has
+# an answer. One line per event; the file starts over (keeping the last one as viewer.log.1) past 1 MB.
+LOG = os.path.join(HERE, "viewer.log")
+LOG_LOCK = threading.Lock()
+
+
+def log(text, port=None):
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {port or '-'}  {text}\n"
+    with LOG_LOCK:
+        try:
+            if os.path.exists(LOG) and os.path.getsize(LOG) > 1_000_000:
+                os.replace(LOG, LOG + ".1")
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(line)
+        except OSError:
+            pass
+
+
 def job_path(name):
     """The file a jobs-folder name stands for, or None. The first folder that has it wins."""
     if not JOB_NAME.match(name) or ".." in name:
@@ -274,6 +293,7 @@ class Live:
             opened = not any(w for _, w in self.clients) and now - self.window_opened > self.BACKLOG_SECONDS
             if opened:
                 self.window_opened = now
+        log(f"file shown: {name} (to {n} open page{'s' if n != 1 else ''}{', and a new window opened' if opened else ''})", port)
         if opened:  # the new window picks up the rest of the backlog when it connects
             open_window(f"http://localhost:{port}/?file=" + urllib.parse.quote(name))
         return n, opened
@@ -376,6 +396,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.live_open()
         if self.path.split("?", 1)[0] == "/api/save":
             return self.save_job()
+        if self.path.split("?", 1)[0] == "/api/log":
+            return self.page_log()
         if self.path.startswith("/relay/"):
             return self.relay("POST")
         if self.path.startswith("/api/cal/"):
@@ -434,6 +456,19 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def page_log(self):
+        """POST {"text": "..."}: a viewer page notes what it did (a tab opened or closed, a muddle saved) in the log."""
+        if not self.from_this_page("X-U1-Log"):
+            return self.relay_error(403, "Only the viewer on this computer can write to the log.")
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            text = str(json.loads(self.rfile.read(min(length, 4000)) or b"{}").get("text") or "")
+        except (ValueError, AttributeError):
+            return self.relay_error(400, "Send JSON like {\"text\": \"...\"}.")
+        log("page: " + re.sub(r"[\r\n]+", " ", text)[:500], self.server.server_address[1])
+        self.send_response(204)
+        self.end_headers()
+
     def save_job(self):
         """POST a G-code file as the body, ?name=<file name>: saved in the U1 jobs folder under that name, or
         "name (2)" and up if it's taken. The viewer's Muddle panel saves its result this way."""
@@ -474,6 +509,7 @@ class Handler(SimpleHTTPRequestHandler):
                     pass
                 return self.relay_error(500, f"Couldn't save it: {e}")
             live.seen[out_name] = job_sig(dest)
+        log(f"saved from the viewer: {out_name}", self.server.server_address[1])
         body = json.dumps({"file": out_name, "sig": job_sig(dest)}, ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -612,6 +648,7 @@ def start_server(ports=PORTS):
             continue  # port taken by something else
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         threading.Thread(target=live.watch, args=(port,), daemon=True).start()
+        log(f"server started (process {os.getpid()}), watching {'; '.join(JOBS_DIRS)}", port)
         if chamber:
             chamber.start()  # logs the chamber temperature during calibration prints
         return port, srv
@@ -629,6 +666,7 @@ def find_browser():
 
 
 def open_window(url):
+    log(f"window opened: {url}")
     exe = find_browser()
     if exe:
         # w=1 marks the page as a launcher window, so the live link knows a window is open
@@ -785,6 +823,7 @@ def main():
         return 0  # another copy is already serving; it keeps running
     while time.monotonic() - last_request < IDLE_EXIT_SECONDS or (chamber and chamber.current()) or live.windows():
         time.sleep(30)
+    log("server stopped: no viewer page for two hours", srv.server_address[1])
     srv.shutdown()
     return 0
 

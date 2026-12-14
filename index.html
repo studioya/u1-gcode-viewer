@@ -562,9 +562,9 @@ function muddleMoves(mp, jArg, maxJ, XY, reach, seed, direction) {
   return order;
 }
 
-function rewrite(code, comment, eol, repl) {
+function rewriteW(words, comment, eol, repl) {
   const out = [], done = new Set();
-  for (const [L, v] of findall(WORD, code)) {
+  for (const [L, v] of words) {
     const U = L.toUpperCase();
     if (U in repl) { done.add(U); if (repl[U] !== null) out.push(U + repl[U]); }
     else out.push(L + v);
@@ -573,6 +573,35 @@ function rewrite(code, comment, eol, repl) {
   const cmd = out[0], rank = { X: 0, Y: 1, Z: 2, E: 3, F: 4 };
   const rest = out.slice(1).sort((a, b) => (rank[a[0]] ?? 5) - (rank[b[0]] ?? 5));
   return [cmd, ...rest].join(' ') + (comment ? ' ;' + comment : '') + eol;
+}
+
+// what never changes between two muddles of one file: each line's facts, and the moves the muddle takes (kept and
+// overwritten each time), so a change of settings redoes only the shuffle and the writing
+function staticOf(D, skirt) {
+  const key = skirt ? 'stSkirt' : 'st';
+  if (D[key]) return D[key];
+  if (!D.pre) {
+    D.pre = D.lines.map(raw => {
+      const body = raw.replace(/[\r\n]+$/, ''), sc = body.indexOf(';');
+      const code = pyStrip(sc >= 0 ? body.slice(0, sc) : body), words = code ? findall(WORD, code) : [];
+      const P = { eol: eolOf(raw), code, comment: sc >= 0 ? pyStrip(body.slice(sc + 1)) : '', isMove: MOVE.test(code), m82: code.startsWith('M82'), words };
+      for (const [L, v] of words) {
+        if (v === '' || v === '-' || v === '.') continue;
+        const U = L.toUpperCase();
+        if (U === 'X') P.tx = parseFloat(v); if (U === 'Y') P.ty = parseFloat(v); if (U === 'F') P.tf = parseFloat(v);
+      }
+      if (P.fw === undefined) { const f = words.find(([L]) => L.toUpperCase() === 'F'); if (f) P.fw = f[1]; }
+      return P;
+    });
+  }
+  const pts = D.recs.filter(r => skirt || !r.f);
+  const mp = pts.map(p => Object.assign({}, p, { src: p, xo: p.x, yo: p.y, zo: p.z }));
+  const slots = new Map();
+  mp.forEach((p, q) => { const a = slots.get(p.src.li); if (a) a.push(q); else slots.set(p.src.li, [q]); });
+  let eClean = 0, lenClean = 0;
+  for (const p of pts) if (p.k === 1) { eClean += p.de; lenClean += p.olen; }
+  return (D[key] = { pre: D.pre, pts, mp, ownLines: new Set(pts.map(r => r.li)), slots, eClean, lenClean,
+    clean: pts.filter(p => p.k === 1).map(p => p.olen).sort((a, b) => a - b) });
 }
 
 // opts: {name, jitter (percent), shift, reach, seed, direction, extrude, skirt, ramp}; ramp: a progressive muddle,
@@ -606,54 +635,41 @@ function muddleGcode(src, o) {
   const D = typeof src === 'string' ? parseG(src) : src;
   if (D.sim) throw new MuddleFail('this file was sliced for a SIMULATED nozzle (Reel Studio, for the video only): the U1 has no such nozzle. Slice the STL again for 0.8 or 0.4 and muddle that.');
   if (D.arcs) throw new MuddleFail(`${D.arcs} arc moves (G2/G3 with X or Y) in the print: turn off arc fitting in the slicer and slice again`);
-  const pts = D.recs.filter(r => o.skirt || !r.f);
-  const mp = pts.map(p => Object.assign({}, p, { src: p, xo: p.x, yo: p.y, zo: p.z }));
+  const S0 = staticOf(D, !!o.skirt), { pre, pts, mp, ownLines, slots } = S0;
   const order = muddleMoves(mp, ramp ? ramp.jitOf : jit, maxJ, +o.shift, +o.reach, o.seed, dirName);
-  const ownLines = new Set(pts.map(r => r.li)), slots = new Map();
-  mp.forEach((p, q) => { const a = slots.get(p.src.li); if (a) a.push(q); else slots.set(p.src.li, [q]); });
   const { lines, first, last, relAt, eregAt, deOf, prevOf } = D;
-  const out = []; let cx = 0, cy = 0, cf = 0;
-  const st = { print: 0, dry: 0, travel: 0, eClean: 0, eNew: 0, lenClean: 0, lenNew: 0, longest: 0, strands: [], xmin: 1e9, xmax: -1e9, ymin: 1e9, ymax: -1e9, maxratio: 0 };
-  for (const p of pts) if (p.k === 1) { st.eClean += p.de; st.lenClean += p.olen; }
-  const track = (code) => {
-    for (const [L, v] of findall(WORD, code)) {
-      if (v === '' || v === '-' || v === '.') continue;
-      const U = L.toUpperCase();
-      if (U === 'X') cx = parseFloat(v); if (U === 'Y') cy = parseFloat(v); if (U === 'F') cf = parseFloat(v);
-    }
-  };
+  const out = new Array(lines.length + 8); let n = 0, cx = 0, cy = 0, cf = 0;
+  const st = { print: 0, dry: 0, travel: 0, eClean: S0.eClean, eNew: 0, lenClean: S0.lenClean, lenNew: 0, longest: 0, strands: [], xmin: 1e9, xmax: -1e9, ymin: 1e9, ymax: -1e9, maxratio: 0 };
+  const track = (P) => { if (P.tx !== undefined) cx = P.tx; if (P.ty !== undefined) cy = P.ty; if (P.tf !== undefined) cf = P.tf; };
   const head = `; G-code muddler: jitter ${ramp ? 'up to ' : ''}${num(jit * 100, 4)}% (${num(shareEff, 3)} of the ${num(maxJ * 100, 3)}% gauge)`
     + `${ramp ? ' changing with the layers: ' + rampTxt : ''}, shift up to `
     + `${num(+o.shift * shareEff, 3)}mm, reach ${num(+o.reach, 3)}, seed ${o.seed}, ${dirName}, spacing as sliced, extrude ${extrude}; from ${o.name}\n`
     + '; The time and filament estimates in the header are the clean print\'s.\n';
   const bodyRel = relAt[first]; let headAt = null;
   for (let li = 0; li < lines.length; li++) {
-    const raw = lines[li], eol = eolOf(raw);
+    const raw = lines[li], P = pre[li], eol = P.eol;
     if (li < first || li > last) {
-      if (li === last + 1 && !relAt[li]) out.push(`G92 E${num(eregAt[li], 5)}${eol}M82${eol}`);
-      out.push(raw);
-      const k = raw.indexOf(';'), code = pyStrip(k >= 0 ? raw.slice(0, k) : raw);
-      if (MOVE.test(code)) track(code);
+      if (li === last + 1 && !relAt[li]) out[n++] = `G92 E${num(eregAt[li], 5)}${eol}M82${eol}`;
+      out[n++] = raw;
+      if (P.isMove) track(P);
       continue;
     }
     if (li === first) {
-      out.push(head.replace(/\n/g, eol)); headAt = out.length; out.push(raw);
-      if (!bodyRel) out.push('M83 ; the muddled print is written in relative E' + eol);
+      out[n++] = head.replace(/\n/g, eol); headAt = n; out[n++] = raw;
+      if (!bodyRel) out[n++] = 'M83 ; the muddled print is written in relative E' + eol;
       continue;
     }
-    const body = raw.replace(/[\r\n]+$/, ''), sc = body.indexOf(';');
-    const code = pyStrip(sc >= 0 ? body.slice(0, sc) : body), comment = sc >= 0 ? body.slice(sc + 1) : '';
-    if (code.startsWith('M82')) continue;
+    if (P.m82) continue;
     const sl = slots.get(li);
     if (sl) {
       for (const q of sl) {
         const p = mp[order[q]], nx = p.nx, ny = p.ny;
-        st.xmin = Math.min(st.xmin, nx); st.xmax = Math.max(st.xmax, nx); st.ymin = Math.min(st.ymin, ny); st.ymax = Math.max(st.ymax, ny);
+        if (nx < st.xmin) st.xmin = nx; if (nx > st.xmax) st.xmax = nx; if (ny < st.ymin) st.ymin = ny; if (ny > st.ymax) st.ymax = ny;
         if (p.k !== 1) {
           const repl = { X: num(nx, 3), Y: num(ny, 3) };
           if (deOf.has(li) && !relAt[li]) repl.E = num(deOf.get(li), 5);
-          out.push(rewrite(code, pyStrip(comment), eol, repl)); st.travel++;
-          track(code);
+          out[n++] = rewriteW(P.words, P.comment, eol, repl); st.travel++;
+          track(P);
         } else {
           const ln = Math.hypot(nx - cx, ny - cy); let amt = 0;
           if (p.ext && ln > 1e-3) amt = extrude === 'flow' ? p.rate * ln * thinF : Math.min(p.de, p.rate * ln * KEEP_CAP);
@@ -661,35 +677,35 @@ function muddleGcode(src, o) {
           if (p.hz) w += ' Z' + num(p.zo, 3);
           if (amt >= 5e-6) {
             w += ' E' + num(amt, 5); st.print++; st.eNew += amt; st.lenNew += ln;
-            st.longest = Math.max(st.longest, ln); st.strands.push(ln);
+            if (ln > st.longest) st.longest = ln; st.strands.push(ln);
             if (p.rate > 0) st.maxratio = Math.max(st.maxratio, amt / ln / p.rate);
           } else st.dry++;
           if (p.fd > 0 && Math.abs(p.fd - cf) > 1e-6) { w += ' F' + num(p.fd, 3); cf = p.fd; }
-          out.push(w + eol);
+          out[n++] = w + eol;
         }
         cx = nx; cy = ny;
       }
       continue;
     }
     if (ownLines.has(li)) {
-      const fw = findall(WORD, code).filter(([L]) => L.toUpperCase() === 'F').map(([, v]) => v);
-      if (fw.length) { out.push('G1 F' + fw[0] + eol); cf = parseFloat(fw[0]); }
+      if (P.fw !== undefined) { out[n++] = 'G1 F' + P.fw + eol; cf = parseFloat(P.fw); }
       continue;
     }
-    if (MOVE.test(code)) {
+    if (P.isMove) {
       const pv = prevOf.get(li);
-      if (pv && (deOf.get(li) || 0) > 0 && Math.hypot(cx - pv[0], cy - pv[1]) > .01) out.push(`G0 X${num(pv[0], 3)} Y${num(pv[1], 3)}${eol}`);
-      if (deOf.has(li) && !relAt[li]) out.push(rewrite(code, pyStrip(comment), eol, { E: num(deOf.get(li), 5) }));
-      else out.push(raw);
-      track(code);
+      if (pv && (deOf.get(li) || 0) > 0 && Math.hypot(cx - pv[0], cy - pv[1]) > .01) out[n++] = `G0 X${num(pv[0], 3)} Y${num(pv[1], 3)}${eol}`;
+      if (deOf.has(li) && !relAt[li]) out[n++] = rewriteW(P.words, P.comment, eol, { E: num(deOf.get(li), 5) });
+      else out[n++] = raw;
+      track(P);
       continue;
     }
-    out.push(raw);
+    out[n++] = raw;
   }
+  out.length = n;
   const area = D.area; let inside = true;
   if (area) inside = area[0] <= st.xmin && st.xmax <= area[1] && area[2] <= st.ymin && st.ymax <= area[3];
   const S = st.strands.slice().sort((a, b) => a - b), med = S.length ? S[S.length >> 1] : 0;
-  const clean = pts.filter(p => p.k === 1).map(p => p.olen).sort((a, b) => a - b);
+  const clean = S0.clean;
   const rep = { jitter_pct: num(jit * 100, 4), gauge_share: num(shareEff, 3), gauge_top_pct: num(maxJ * 100, 3),
     shift_mm: num(+o.shift * shareEff, 3), shift_top_mm: num(+o.shift, 3), reach: num(+o.reach, 3), seed: String(o.seed), direction: dirName,
     spacing_mm: num(spacing, 3), extrude, thinner_pct: num((1 - thinF) * 100, 1), skirt: o.skirt ? 'muddled' : 'as sliced', source: o.name,
@@ -2015,7 +2031,8 @@ function viewNow() {
     toolOn: Array.from(toolOn), typeOn: Array.from(typeOn), panel: currentPanel() };
 }
 // put a parsed tab on screen, as it was left
-function display(doc) {
+// light: the 3D view only, for a muddle preview that another change will replace at once
+function display(doc, light) {
   D = doc.D; srcBlob = doc.blob; isSample = false; doc.used = performance.now();
   if (nozzle) nozzle.visible = true;
   buildScene();
@@ -2025,7 +2042,8 @@ function display(doc) {
   $('sampleBanner').hidden = !isSample;
   $('sendBtn').disabled = isSample; $('sendBtn').title = isSample ? 'Open your own G-code file to send it' : 'Upload this file to your printer through Moonraker';
   $('muddleBtn').disabled = isSample; $('muddleBtn').title = isSample ? 'Open your own G-code file to muddle it' : 'Muddle this file and watch it change as you move the sliders';
-  renderSummary(); renderChecks(); renderTools(); renderCommands(); drawLegend();
+  if (!light) { renderSummary(); renderChecks(); renderTools(); renderCommands(); }
+  drawLegend();
   const L = D.lStart.length - 1;
   lmin.max = String(L); lmax.max = String(L);
   if (v) {
@@ -2040,6 +2058,7 @@ function display(doc) {
   } else { state.lmin = 0; setLayers(0, L); fitView('iso'); }
   showLoading(false);
   if (!doc.preview && mud.on) stopPreview(false);  // the clean print is back on screen (its file changed, say)
+  if (!doc.preview && doc.mudOn && !mud.on && doc === cur) setTimeout(() => { if (cur === doc && !mud.on && doc.mudOn) startPreview(); });  // it was being muddled: carry on
   mudUI();
   renderDocTabs();
   if (pendingSend && doc.kind === 'jobs' && doc.name === pendingSend) { pendingSend = null; openSend(); }
@@ -2067,6 +2086,7 @@ function addDoc(o) {
 }
 function closeDoc(doc, quiet) {
   const i = docs.indexOf(doc); if (i < 0) return;
+  pageLog(`tab closed: ${doc.name}${quiet ? '' : ' (its × or a middle click)'}`);
   if (doc.worker) doc.worker.terminate();
   docs.splice(i, 1);
   if (doc.kind === 'local') idb.del(doc.id);
@@ -2108,8 +2128,15 @@ function openLocal(file) {
 }
 // a file from the U1 jobs folder, by name; sig says which version (it changes whenever the file does)
 const handled = new Set();
-function openJob(name, sig) {
+// background: add or refresh the tab without switching to it (a file arrived while you're muddling)
+function openJob(name, sig, background) {
   let doc = docs.find(d => d.kind === 'jobs' && d.name === name);
+  if (background && doc !== cur) {
+    if (!doc) doc = addDoc({ kind: 'jobs', name });
+    else if (!(sig && doc.sig === sig)) { if (doc.worker) { doc.worker.terminate(); doc.worker = null; } doc.D = null; doc.blob = null; doc.err = ''; }
+    flash(doc); saveDocs();
+    return;
+  }
   if (doc && sig && doc.sig === sig && !doc.err) { activate(doc); flash(doc); return; }
   if (doc && doc.fetching) { doc.wantSig = sig; activate(doc); return; }
   if (!doc) doc = addDoc({ kind: 'jobs', name });
@@ -2200,7 +2227,8 @@ function connectLive() {
     const key = m.name + '|' + (m.sig || '');
     if (handled.has(key)) return;  // already shown (the server repeats recent files to windows that just connected)
     handled.add(key);
-    openJob(m.name, m.sig || '');
+    pageLog(`live link: ${m.name}${mud.on ? ' (opened in the background: a muddle is in progress)' : ''}`);
+    openJob(m.name, m.sig || '', mud.on);
   };
 }
 
@@ -2494,7 +2522,9 @@ const MUDDLE_KEY = 'u1v-muddle';
 const MUDDLE_SITE = { jitter: 0.3, shift: 3, reach: 1, seed: 7, dir: 'diagonal', extrude: 'flow', skirt: false, prog: false, ramp: [] };
 let rampPts = [];  // a progressive muddle's points: [layer (from 1), jitter in percent]
 const mudLayers = () => { const d = (mud.doc && mud.doc.D) || D; return d ? Math.max(1, d.lStart.length - 1) : 1; };
-const mud = { on: false, doc: null, worker: null, wkey: '', seq: 0, busy: false, pending: false, shown: null, saved: '', err: '' };
+// workers: a few muddle at once on this computer's cores, so while one works on a change the next change starts on another
+const mud = { on: false, doc: null, pool: [], seq: 0, shownSeq: 0, busy: false, pending: false, shown: null, saved: '', err: '' };
+const MUD_WORKERS = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 4)));
 function muddlePrefs() { try { return Object.assign({}, MUDDLE_SITE, JSON.parse(localStorage.getItem(MUDDLE_KEY) || '{}')); } catch (e) { return Object.assign({}, MUDDLE_SITE); } }
 function muddleSet(p) {
   $('mJitter').value = p.jitter; $('mShift').value = p.shift; $('mReach').value = p.reach; $('mSeed').value = p.seed;
@@ -2507,8 +2537,13 @@ function renderRamp() {
   const on = $('mProg').checked, N = mudLayers();
   $('mRamp').hidden = !on; $('mJitterField').hidden = on;
   if (!on) return;
-  if (!rampPts.length) rampPts = [[1, 0], [N, +$('mJitter').value || 0.3]];
-  rampPts.forEach(q => { q[0] = Math.max(1, Math.min(N, Math.round(q[0]) || 1)); });
+  const known = !!((mud.doc && mud.doc.D) || D);  // the layer count is only known once a file is open
+  if (known) {
+    if (!rampPts.length) rampPts = [[1, 0], [N, +$('mJitter').value || 0.3]];
+    // points squeezed onto one layer (saved before a file was open): spread them over the print again
+    if (rampPts.length > 1 && rampPts.every(q => q[0] === rampPts[0][0])) rampPts = [[1, rampPts[0][1]], [N, rampPts[rampPts.length - 1][1]]];
+    rampPts.forEach(q => { q[0] = Math.max(1, Math.min(N, Math.round(q[0]) || 1)); });
+  }
   $('mRampRows').innerHTML = rampPts.map((q, i) => `<div class="rrow" data-i="${i}"><span>Layer</span>
     <input type="number" min="1" max="${N}" step="1" value="${q[0]}" aria-label="Point ${i + 1}: layer" title="The layer this point sets (1 is the first layer)">
     <input type="range" min="0" max="1" step="0.01" value="${q[1]}" aria-label="Point ${i + 1}: jitter" title="How messy the print is at this layer">
@@ -2584,15 +2619,17 @@ function mudUI() {
 }
 function startPreview() {
   if (!cur || isSample || !cur.blob || cur.err) { mudUI(); return; }
-  if (!mud.on) { cur.view = viewNow(); mud.on = true; mud.doc = cur; mud.shown = null; renderRamp(); }
+  if (!mud.on) { cur.view = viewNow(); mud.on = true; mud.doc = cur; mud.shown = null; cur.mudOn = true; renderRamp(); pageLog(`muddle preview on: ${cur.name}`); }
   request();
 }
 // back to the clean print; redisplay: put it on screen (not when another tab is about to be shown)
 function stopPreview(redisplay) {
   if (!mud.on) return;
+  if (redisplay && mud.doc) mud.doc.mudOn = false;  // Show clean: the tab stays clean when you come back to it
+  pageLog(`muddle preview off: ${mud.doc ? mud.doc.name : ''}${redisplay ? ' (Show clean)' : ' (another tab)'}`);
   const view = (redisplay && D && mud.shown && D === mud.shown.D) ? viewNow() : null;
-  mud.on = false; mud.shown = null; mud.saved = ''; mud.err = ''; mud.busy = false; mud.pending = false; mud.seq++;
-  if (mud.worker) { mud.worker.terminate(); mud.worker = null; mud.wkey = ''; }
+  mud.on = false; mud.shown = null; mud.saved = ''; mud.err = ''; mud.busy = false; mud.pending = false; mud.seq++; mud.shownSeq = mud.seq;
+  mud.pool.forEach(w => w.w.terminate()); mud.pool = [];
   $('mBusy').textContent = ''; mudMsg('', '');
   if (redisplay && cur) { if (view) cur.view = view; if (cur.D) display(cur); else activate(cur); }
   mudUI();
@@ -2602,50 +2639,82 @@ function request() {
   if (!mud.on) return startPreview();
   mud.saved = ''; mud.err = '';
   try { localStorage.setItem(MUDDLE_KEY, JSON.stringify(muddleGet())); } catch (e) {}
-  if (mud.busy) { mud.pending = true; return; }
+  if (!freeWorker()) { mud.pending = true; return; }
   runMud();
 }
+// One worker muddles and reads the result for the 3D view, so the muddled file never has to be copied between
+// threads, and it keeps the source file read between changes.
+function previewWorkerMain() {
+  let cache = { key: null, D: null };
+  self.onmessage = async (ev) => {
+    const { id, key, file, opts } = ev.data;
+    try {
+      if (file) cache = { key, D: MUD.parseG(await file.text()) };
+      else if (cache.key !== key) throw new MUD.MuddleFail('the file to muddle went missing: try again');
+      const t0 = performance.now(), r = MUD.muddleGcode(cache.D, opts), t1 = performance.now();
+      const bytes = new TextEncoder().encode(r.text);
+      const P = new Parser(bytes.length); P.feed(bytes, 0, true); const out = P.finish();
+      out.msg.mud = { id, rep: r.rep, inside: r.inside, bytes: bytes.buffer, ms: [t1 - t0, performance.now() - t1] };
+      self.postMessage(out.msg, out.transfer.concat([bytes.buffer]));
+    } catch (e) {
+      self.postMessage({ type: 'error', mud: { id }, message: e instanceof MUD.MuddleFail ? e.message : 'the muddler stopped: ' + (e && e.message || e) });
+    }
+  };
+}
+function previewWorker() {
+  const src = `const MUD = (() => {\n${$('muddle-src').textContent}\nreturn { parseG, muddleGcode, MuddleFail };\n})();\n`
+    + $('worker-src').textContent + `\n(${previewWorkerMain.toString()})();\n`;
+  return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+}
+function freeWorker() {
+  let w = mud.pool.find(x => !x.busy);
+  if (!w && mud.pool.length < MUD_WORKERS) { w = { w: previewWorker(), key: '', busy: false }; mud.pool.push(w); }
+  return w;
+}
 function runMud() {
+  const w = freeWorker(); if (!w) { mud.pending = true; return; }
   const doc = mud.doc, p = muddleGet(), id = ++mud.seq;
-  mud.busy = true; mud.pending = false; $('mBusy').textContent = 'Muddling…'; mudUI();
-  if (!mud.worker) { mud.worker = new Worker(URL.createObjectURL(new Blob([$('muddle-src').textContent], { type: 'text/javascript' }))); mud.wkey = ''; }
+  w.busy = true; w.t0 = performance.now(); mud.busy = true; mud.pending = false; $('mBusy').textContent = 'Muddling…'; mudUI();
   const key = `${doc.id}|${doc.sig}|${doc.blob.size}`;
   const msg = { id, key, opts: { name: doc.name, jitter: p.jitter, shift: p.shift, reach: p.reach, seed: p.seed, direction: p.dir, extrude: p.extrude, skirt: p.skirt,
     ramp: p.prog && p.ramp.length ? p.ramp : null } };
-  if (mud.wkey !== key) { msg.file = doc.blob; mud.wkey = key; }  // the worker keeps the file read; later changes send only settings
-  mud.worker.onmessage = (ev) => mudResult(ev.data, doc);
-  mud.worker.postMessage(msg);
+  if (w.key !== key) { msg.file = doc.blob; w.key = key; }  // each worker keeps the file read; later changes send only settings
+  w.w.onmessage = (ev) => mudResult(ev.data, doc, w);
+  w.w.postMessage(msg);
 }
 function mudDone() {
-  mud.busy = false; $('mBusy').textContent = ''; mudUI();
+  mud.busy = mud.pool.some(x => x.busy);
+  if (!mud.busy) $('mBusy').textContent = '';
+  mudUI();
   if (mud.pending && mud.on) runMud();
 }
-function mudResult(r, doc) {
-  if (r.id !== mud.seq || !mud.on || mud.doc !== doc) return;  // outdated
-  if (r.error) {
-    mud.wkey = ''; mud.err = r.error; mudMsg('bad', `Can't muddle this file: ${esc(r.error)}`);
+function mudResult(m, doc, w) {
+  w.busy = false;
+  const r = m.mud || {};
+  if (!mud.on || mud.doc !== doc || cur !== doc || r.id <= mud.shownSeq) return mudDone();  // outdated: a later change is already on screen
+  if (m.type === 'error') {
+    w.key = ''; mud.err = m.message; mudMsg('bad', `Can't muddle this file: ${esc(m.message)}`);
     return mudDone();
   }
+  mud.shownSeq = r.id;
   const tag = r.rep.ramp ? r.rep.ramp.split(' ').map(q => { const [L, j] = q.split(':'); return `L${L}j${j}`; }).join(' ') : 'j' + r.rep.jitter_pct;
   const name = `${doc.name.replace(/\.(gcode|gco|g)$/i, '')} muddled ${tag} s${r.rep.seed}.gcode`;  // as muddle.py names it
-  const blob = new File([r.text], name, { type: 'text/plain' });
-  $('mBusy').textContent = 'Drawing…';
-  const w = newWorker(), t0 = performance.now(), id = r.id;
-  w.onmessage = (ev) => {
-    const m = ev.data;
-    if (m.type === 'progress') return;
-    w.terminate();
-    if (id !== mud.seq || !mud.on || cur !== doc) return;
-    if (m.type === 'done') {
-      try {
-        const view = (mud.shown && D === mud.shown.D) || D === doc.D ? viewNow() : doc.view;  // keep the layers and camera as they are
-        mud.shown = { id: doc.id, kind: doc.kind, name, preview: true, blob, view, rep: r.rep, inside: r.inside, D: prepare(m, name, blob.size, performance.now() - t0) };
-        display(mud.shown);
-      } catch (e) { console.error(e); mud.err = e.message; mudMsg('bad', `Couldn't draw the muddled print: ${esc(e.message)}`); }
-    } else { mud.err = m.message || 'error'; mudMsg('bad', `Couldn't read the muddled print: ${esc(mud.err)}`); }
-    mudDone();
-  };
-  w.postMessage({ file: blob });
+  const blob = new File([r.bytes], name, { type: 'text/plain' });
+  try {
+    const view = (mud.shown && D === mud.shown.D) || D === doc.D ? viewNow() : doc.view;  // keep the layers and camera as they are
+    const t = performance.now(), later = mud.pending || r.id < mud.seq;
+    mud.shown = { id: doc.id, kind: doc.kind, name, preview: true, blob, view, rep: r.rep, inside: r.inside, D: prepare(m, name, blob.size, performance.now() - w.t0) };
+    display(mud.shown, later);  // a later change on its way: draw the 3D only, and leave the side panels for the last one
+    mud.lastMs = { muddle: r.ms[0], read: r.ms[1], show: performance.now() - t, total: performance.now() - w.t0 };
+    $('mBusy').dataset.ms = Object.entries(mud.lastMs).map(([k, v]) => k + ' ' + Math.round(v)).join(', ');  // for checking speed
+    if (!later) mud.final = true;
+  } catch (e) { console.error(e); mud.err = e.message; mudMsg('bad', `Couldn't draw the muddled print: ${esc(e.message)}`); }
+  mudDone();
+}
+// a line in the launcher's log (launcher/viewer.log), so what happened to a tab can be looked up afterwards
+function pageLog(text) {
+  if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return;
+  try { fetch('api/log', { method: 'POST', headers: { 'X-U1-Log': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ text }), keepalive: true }).catch(() => {}); } catch (e) {}
 }
 let saveCheck = null;
 const canSave = () => saveCheck || (saveCheck = /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
@@ -2659,7 +2728,7 @@ async function saveMud() {
       let body = null; try { body = await r.json(); } catch (e) {}
       if (!r.ok || !body || !body.file) throw new Error(body && body.error && body.error.message || 'the server answered ' + r.status);
       if (mud.shown !== sh) return;
-      mud.saved = body.file;
+      mud.saved = body.file; pageLog(`muddle saved: ${body.file}`);
       mudMsg('ok', `Saved in the U1 jobs folder as <b>${esc(body.file)}</b>. Send to printer sends it.`);
     } else {  // no launcher: download it instead
       const a = document.createElement('a'); a.href = URL.createObjectURL(sh.blob); a.download = sh.name;

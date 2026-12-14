@@ -1,2 +1,4 @@
 __pycache__/
 *.tmp
+launcher/viewer.log
+launcher/viewer.log.1
