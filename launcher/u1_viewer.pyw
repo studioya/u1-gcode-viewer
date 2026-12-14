@@ -364,6 +364,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.split("?", 1)[0] == "/api/live/events":
             return self.live_events()
+        if self.path.split("?", 1)[0] == "/api/muddle":  # lets the page know this server can muddle
+            return self.relay_error(200, "muddle")
         if self.path.startswith("/relay/"):
             return self.relay("GET")
         if self.path.startswith("/api/cal/"):

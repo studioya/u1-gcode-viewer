@@ -2290,7 +2290,10 @@ async function runMuddle() {
     openJob(body.file, body.sig || '');
     showTab('summary');
   } catch (e) {
-    setMuddleStatus('bad', e.name === 'AbortError' ? 'Stopped. Nothing was saved.' : `Not muddled: ${esc(e.message)}`);
+    const lost = e instanceof TypeError;  // the browser's "Failed to fetch": the server dropped the connection
+    setMuddleStatus('bad', e.name === 'AbortError' ? 'Stopped. Nothing was saved.' : lost
+      ? 'Not muddled: the viewer\'s server didn\'t answer. It may be an older version or stopped. End pythonw.exe in Task Manager, then open the U1 Viewer shortcut and try again.'
+      : `Not muddled: ${esc(e.message)}`);
   } finally {
     muddleBusy = null;
     ['muddleGo', 'muddleReset', 'mSeedNew'].forEach(id => { $(id).disabled = false; }); $('muddleCancel').textContent = 'Close';
@@ -2303,7 +2306,9 @@ muddleDlg.addEventListener('cancel', (e) => { if (muddleBusy) e.preventDefault()
 $('muddleReset').addEventListener('click', () => muddleSet(Object.assign({}, MUDDLE_SITE)));
 $('mSeedNew').addEventListener('click', () => { $('mSeed').value = 1 + Math.floor(Math.random() * 9999); });
 ['mJitter', 'mShift'].forEach(id => $(id).addEventListener('input', muddleShow));
-hasRelay().then(ok => { $('muddleBtn').hidden = !ok; });
+// only a server that can muddle shows the button (one started before the update can't)
+if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname))
+  fetch('api/muddle', { cache: 'no-store' }).then(r => { $('muddleBtn').hidden = !r.ok; }).catch(() => {});
 
 // ---------- boot ----------
 // The calibration page is served by the launcher only, so only offer it there.
