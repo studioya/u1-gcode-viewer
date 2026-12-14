@@ -95,6 +95,8 @@ Why `localhost` works: the U1's stock `moonraker.conf` lists `*://localhost:*`, 
 
 In the **Tools** tab, **Print on head** picks which of the U1's four heads prints each tool, for example a print sliced for T0 printed on T2 (head 3). The open file is rewritten to match, and its tab shows the changed file, named `<name> on T2.gcode`: the T commands, the temperatures set for that head (M104/M109 T), the U1's start-up steps (EXTRUDER= and INDEX= of its SM_PRINT macros) and the per-filament lists in the header (colours, types, amounts) all move together. Picking a head another tool already uses swaps the two, so the start-up steps still cover every head. **Send to printer** and **Muddle** use the changed file.
 
+The viewer reads from **Calibration** which filament sits in each head. The 3D view, the legend and the Tools tab show that filament's name and colour for each tool, and the head picker lists what each head holds. **Checks** flag a tool that would print on an empty head or on a head with another material than the file was sliced for (both count as problems, so Send to printer asks before starting), and a filament whose calibrated temperature is 10 °C or more away from the file's. The viewer reads Calibration again when its dialog closes or the window comes back into focus.
+
 ## Muddling a print
 
 **Muddle** (top bar, next to Send to printer) muddles the open file the way Yarden's G-code muddler does: in every layer it shuffles the moves and shifts them sideways, so a clean print turns into something like a bird's nest.

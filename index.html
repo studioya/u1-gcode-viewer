@@ -1437,6 +1437,7 @@ function toolColors() {
   const arr = new Float32Array(96), hex = [];
   for (let i = 0; i < 32; i++) {
     let h = cols[i] && /^#?[0-9a-f]{6}/i.test(cols[i]) ? (cols[i][0] === '#' ? cols[i] : '#' + cols[i]) : FALLBACK_TOOL[i % FALLBACK_TOOL.length];
+    const lh = loadedIn(i); if (lh && /^#[0-9a-f]{6}/i.test(lh.colour || '')) h = lh.colour;  // what's in that head, as Calibration has it
     hex.push(h.slice(0, 7)); const c = hexToRgb(h);
     // keep very dark filament visible on the dark stage
     const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
@@ -1671,9 +1672,35 @@ function drawLegend() {
   el.querySelectorAll('[data-type]').forEach(b => b.addEventListener('click', () => { const t = +b.dataset.type; typeOn[t] = typeOn[t] ? 0 : 1; needsRender = true; drawLegend(); }));
 }
 function toolLabel(t) {
+  const lh = loadedIn(t); if (lh) return lh.name;
+  if (calHeads && t < 4) return 'Empty head';
   const ids = listCfg(D.cfg.filament_settings_id), types = listCfg(D.cfg.filament_type);
   return ids[t] || types[t] || 'Filament';
 }
+// ---------- what Calibration says is loaded in each head ----------
+// Calibration keeps which filament sits in each head (Filaments, Heads) and its calibrated values. The 3D view, the
+// legend and the Tools tab show that filament for each tool, and Checks warn when the file was sliced for another
+// material or the head is empty. calHeads: T0..T3, each that filament or null (empty); null itself when unknown.
+let calHeads = null;
+const loadedIn = (t) => (calHeads && t < 4 ? calHeads[t] : null);
+async function loadCalHeads() {
+  if (!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return;
+  try {
+    const r = await fetch('api/cal/state', { headers: { 'X-U1-Cal': '1' }, cache: 'no-store' }); if (!r.ok) return;
+    const st = await r.json(), H = st.heads || {}, F = st.filaments || {};
+    const next = [1, 2, 3, 4].map(h => { const f = H[h] && F[H[h]]; return f ? Object.assign({}, f.effective || {}, { id: H[h], name: f.name, material: String(f.material || '').toUpperCase(), colour: f.colour }) : null; });
+    const changed = JSON.stringify(next) !== JSON.stringify(calHeads);
+    calHeads = next;
+    if (changed) refreshMaterials();
+  } catch (e) {}
+}
+function refreshMaterials() {
+  if (!D || !pathMat) return;
+  const tc = toolColors(); D.toolHex = tc.hex; pathMat.uniforms.uTool.value = tc.arr;
+  drawLegend(); renderTools(); renderChecks(); needsRender = true;
+}
+let calCheckT = 0;
+addEventListener('focus', () => { if (Date.now() - calCheckT > 5000) { calCheckT = Date.now(); loadCalHeads(); } });
 
 // ---------- toolbar ----------
 document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
@@ -1809,6 +1836,17 @@ function buildChecks() {
   else add('ok', 'Every command is known to the U1 firmware', 'All commands appear in Snapmaker\'s published firmware source or the official start G-code.', { src: ['fw'] });
   if (!D.objects.length && D.markers > 0) add('note', 'Objects are not labeled', 'Without labels you can\'t cancel a single failed object mid-print. Turn on "Label objects" in the slicer.', { src: ['excl'] });
   else if (D.objects.length) add('ok', `${D.objects.length} labeled object${D.objects.length > 1 ? 's' : ''}`, 'You can cancel any one of them from Fluidd while printing.', { src: ['excl'] });
+  // 8b the filament in each head, as Calibration has it
+  if (calHeads) usedTools.filter(t => t.t < 4).forEach(t => {
+    const lh = calHeads[t.t], fileType = typeOf(t.t) || (types.length === 1 ? typeOf(0) : ''), head = t.t + 1;
+    const temps = listCfg(c.nozzle_temperature), fileTemp = parseFloat(temps[t.t] !== undefined ? temps[t.t] : temps[0]);
+    if (!lh) add('error', `T${t.t} prints on head ${head}, which is empty`, `Calibration lists no filament in head ${head}. Load one there and set it under Filaments in Calibration, or pick another head in the Tools tab.`, { tab: 'tools' });
+    else if (fileType && lh.material && fileType !== lh.material) add('error', `T${t.t} is sliced for ${esc(fileType)}, but head ${head} has ${esc(lh.material)}`, `Head ${head} holds ${esc(lh.name)}. The file's temperatures, fan and flow are for ${esc(fileType)}. Slice it again for ${esc(lh.material)}, or move it to a head with ${esc(fileType)} in the Tools tab.`, { tab: 'tools' });
+    else {
+      const calT = parseFloat(lh.nozzle_temp), off = isFinite(calT) && isFinite(fileTemp) ? fileTemp - calT : 0;
+      add(Math.abs(off) >= 10 ? 'warn' : 'ok', `T${t.t} prints with ${esc(lh.name)} (head ${head})`, `${Math.abs(off) >= 10 ? `The file prints at ${fmtNum(fileTemp, 0)} °C; this filament is calibrated at ${fmtNum(calT, 0)} °C.` : `Same material as the slice${isFinite(calT) ? `, calibrated at ${fmtNum(calT, 0)} °C` : ''}.`} The 3D view shows its colour.`, { tab: 'tools' });
+    }
+  });
   // 9 muddled prints (the muddler writes its numbers into the file)
   const mud = muddleInfo();
   if (mud) {
@@ -1836,7 +1874,8 @@ function renderChecks() {
     html += `<div class="check ${c.sev}"><div class="t"><span>${c.title}</span><span class="sev">${sevName[c.sev]}</span></div><p>${c.detail}</p>`;
     const acts = [];
     if (c.jump !== undefined && c.jump !== null) acts.push(`<button class="linkbtn" data-jump="${c.jump}" title="Jump the 3D view to where this happens">Show in 3D</button>`);
-    if (c.tab) acts.push(`<button class="linkbtn" data-tab="${c.tab}" title="List the commands in this file, in the G-code tab">See commands</button>`);
+    if (c.tab === 'tools') acts.push(`<button class="linkbtn" data-tab="tools" title="Pick another head in the Tools tab">Change the head</button>`);
+    else if (c.tab) acts.push(`<button class="linkbtn" data-tab="${c.tab}" title="List the commands in this file, in the G-code tab">See commands</button>`);
     (c.src || []).forEach(s => acts.push(`<a href="${SRC[s].url}" target="_blank" rel="noopener">${esc(SRC[s].label)}</a>`));
     if (acts.length) html += `<div class="acts">${acts.join('')}</div>`;
     html += '</div>';
@@ -1844,7 +1883,7 @@ function renderChecks() {
   html += `<p class="note">These checks read the G-code itself. Limits come from Snapmaker's specs and published firmware; the warnings come from problems U1 owners have reported. A check passing doesn't guarantee a good print.</p>`;
   el.innerHTML = html;
   el.querySelectorAll('[data-jump]').forEach(b => b.addEventListener('click', () => jumpTo(Math.min(D.n - 1, +b.dataset.jump), true)));
-  el.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { showTab(b.dataset.tab); $('cmdDetails').open = true; }));
+  el.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { showTab(b.dataset.tab); if (b.dataset.tab === 'code') $('cmdDetails').open = true; }));
   const badge = $('checkCount'); const bad = n('error'), warn = n('warn');
   badge.textContent = String(bad + warn); badge.className = 'count' + (bad ? ' bad' : warn ? ' warn' : '');
 }
@@ -1938,7 +1977,7 @@ function renderTools() {
     html += `<div class="heads"><h3>Print on head</h3><p class="note">Pick the head for each tool. The file is rewritten to match: its tool changes, that head's temperatures and the U1's start-up steps. Send to printer and Muddle then use the changed file.</p>`;
     used.forEach(t => {
       html += `<label class="field headpick"><span>T${t} prints on</span><select data-remap="${t}" title="Which of the U1's four heads prints what the slicer made for T${t}. Picking a head another tool uses swaps the two">`
-        + [0, 1, 2, 3].map(h => `<option value="${h}"${h === t ? ' selected' : ''}>T${h} · head ${h + 1}</option>`).join('') + '</select></label>';
+        + [0, 1, 2, 3].map(h => `<option value="${h}"${h === t ? ' selected' : ''}>T${h} · head ${h + 1}${calHeads ? ' · ' + esc(calHeads[h] ? `${calHeads[h].name} (${calHeads[h].material})` : 'empty') : ''}</option>`).join('') + '</select></label>';
     });
     html += '</div>';
   }
@@ -1950,7 +1989,8 @@ function renderTools() {
     const lum = (() => { const r = hexToRgb(hex); return 0.2126 * r[0] + 0.7152 * r[1] + 0.0722 * r[2]; })();
     const firstL = D.firstLayerOf[t.t], lastL = D.lastLayerOf[t.t];
     html += `<div class="tool"><div class="chip" style="background:${hex};color:${lum > 0.55 ? '#1d1c1a' : '#fff'}">T${t.t}</div>
-      <div class="nm">${esc(ids[t.t] || 'Filament ' + t.t)}</div>
+      <div class="nm">${esc(loadedIn(t.t) ? loadedIn(t.t).name : ids[t.t] || 'Filament ' + t.t)}</div>
+      ${calHeads && t.t < 4 ? `<div class="meta">${loadedIn(t.t) ? `In head ${t.t + 1}: ${esc(loadedIn(t.t).material)}${isFinite(parseFloat(loadedIn(t.t).nozzle_temp)) ? `, calibrated ${fmtNum(parseFloat(loadedIn(t.t).nozzle_temp), 0)} °C` : ''}` : `Head ${t.t + 1} is empty in Calibration`}. Sliced for ${esc(ids[t.t] || types[t.t] || ids[0] || 'unknown filament')}.</div>` : ''}
       <div class="meta">${esc(types[t.t] || 'Unknown type')} · ${esc(temps[t.t] ? temps[t.t] + ' °C' : (t.temps.filter(v => v > 150).join(' / ') || '–') + ' °C')}${t.temps.some(v => v > 0 && v < 150) ? ` · parked at ${t.temps.filter(v => v > 0 && v < 150).join(' / ')} °C` : ''}</div>
       <dl>
         <div><dt>Filament</dt><dd>${fmtNum(g, 1)} g</dd></div>
@@ -2888,6 +2928,7 @@ function openCal() {
   pageLog('calibration opened');
 }
 function closeCal() { if (calDlg.open) { if (typeof calDlg.close === 'function') calDlg.close(); else calDlg.removeAttribute('open'); } }
+calDlg.addEventListener('close', loadCalHeads);  // heads or filaments may have changed in there
 $('calLink').addEventListener('click', openCal);
 $('calClose').addEventListener('click', closeCal);
 addEventListener('message', (e) => {
@@ -3012,6 +3053,7 @@ if (!glOk || typeof THREE === 'undefined') {
     else if (last) activate(last);
     else showEmpty();
     connectLive();
+    loadCalHeads();
     if (location.search) history.replaceState(null, '', location.pathname);  // a reload brings back the tabs, not the same file again
   });
 }
