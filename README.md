@@ -93,15 +93,16 @@ Why `localhost` works: the U1's stock `moonraker.conf` lists `*://localhost:*`, 
 
 ## Muddling a print
 
-**Muddle** (top bar, next to Send to printer) makes a muddled copy of the open file, the way Yarden's G-code muddler does: in every layer it shuffles the moves and shifts them sideways, so a clean print turns into something like a bird's nest. It shows only when the viewer runs from the launcher, which does the work.
+**Muddle** (top bar, next to Send to printer) muddles the open file the way Yarden's G-code muddler does: in every layer it shuffles the moves and shifts them sideways, so a clean print turns into something like a bird's nest.
 
-1. Open a real slice (sliced with arc fitting off), then click **Muddle**.
-2. Set **Jitter** (how messy: 0 is the clean print, 1% the top of the website's gauge), **Shift at full jitter**, **Reach** and **Seed**. **New seed** gives a different nest with the same settings; **Website settings** puts everything back to the website's.
-3. Click **Muddle**. The result is saved in `Documents\U1 jobs` as `<name> muddled j<jitter> s<seed>.gcode` and opens in a new tab. The open file isn't changed, and nothing is ever overwritten.
+1. Open a real slice (sliced with arc fitting off), then click **Muddle**. The **Muddle** panel opens on the right, and the 3D view shows the muddled print.
+2. Drag **Jitter** (how messy: 0 is the clean print, 1% the top of the website's gauge), **Shift at full jitter** or **Reach**, or change the **Seed** (**New seed** gives a different nest with the same settings). The 3D view, Summary and Checks follow each change in about half a second on a 5 MB file. **Website settings** puts everything back to the website's.
+3. **Show clean** goes back to the original. Switching to another tab does too.
+4. **Save muddled file** saves what's on screen in `Documents\U1 jobs` as `<name> muddled j<jitter> s<seed>.gcode`, never overwriting a file. Opened without the launcher, it downloads the file instead. **Send to printer** sends what's on screen, saved or not.
 
-The muddled file's **Summary** starts with a **Muddled** box: the settings, and filament, printing path and strand lengths against the clean print. **Checks** adds what to watch: moves that run dry, the muddled first layer, and whether every move stays on the bed. The slicer's time and filament in the file's header are the clean print's; the viewer's own time and filament read the muddled moves.
+While the muddled print shows, the **Summary** starts with a **Muddled** box: the settings, and filament, printing path and strand lengths against the clean print. **Checks** adds what to watch: moves that run dry, the muddled first layer, and whether every move stays on the bed (a muddle that leaves the bed can't be saved). The slicer's time and filament in the file's header are the clean print's; the viewer's own time and filament read the muddled moves.
 
-The engine is `launcher/muddle.py`, the same script as the gcode-muddler Claude skill, a port of Reel Studio's `muddle()`. It writes relative E, lays the slicer's bead per mm along each new move, keeps each move at its own speed, and refuses files that would leave the bed, use arc moves, or were sliced for a simulated nozzle.
+The muddler runs in the page (`#muddle-src` in index.html), a line-for-line port of `launcher/muddle.py`, the gcode-muddler Claude skill's script, which is itself a port of Reel Studio's `muddle()`. The two write the same file byte for byte; if one changes, change the other and compare their output. It writes relative E, lays the slicer's bead per mm along each new move, keeps each move at its own speed, and refuses files with arc moves or sliced for a simulated nozzle.
 
 ## Calibration suite
 

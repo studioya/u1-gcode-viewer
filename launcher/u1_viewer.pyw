@@ -322,7 +322,6 @@ class Live:
 
 
 live = Live()
-MUDDLE_LOCK = threading.Lock()  # the muddler prints its report; one at a time keeps reports apart
 
 
 # ---------- server ----------
@@ -364,8 +363,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.split("?", 1)[0] == "/api/live/events":
             return self.live_events()
-        if self.path.split("?", 1)[0] == "/api/muddle":  # lets the page know this server can muddle
-            return self.relay_error(200, "muddle")
+        if self.path.split("?", 1)[0] == "/api/save":  # lets the page know this server can save files
+            return self.relay_error(200, "save")
         if self.path.startswith("/relay/"):
             return self.relay("GET")
         if self.path.startswith("/api/cal/"):
@@ -375,8 +374,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         if self.path.split("?", 1)[0] == "/api/live/open":
             return self.live_open()
-        if self.path.split("?", 1)[0] == "/api/muddle":
-            return self.muddle()
+        if self.path.split("?", 1)[0] == "/api/save":
+            return self.save_job()
         if self.path.startswith("/relay/"):
             return self.relay("POST")
         if self.path.startswith("/api/cal/"):
@@ -435,78 +434,47 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def muddle(self):
-        """POST the G-code as the body, the settings in the query string (name, jitter, shift, reach, seed,
-        direction, extrude, skirt). The muddler (muddle.py, the gcode-muddler skill's engine) writes the result
-        into the U1 jobs folder, and the page opens it in a tab."""
+    def save_job(self):
+        """POST a G-code file as the body, ?name=<file name>: saved in the U1 jobs folder under that name, or
+        "name (2)" and up if it's taken. The viewer's Muddle panel saves its result this way."""
         global last_request
         last_request = time.monotonic()
-        if not self.from_this_page("X-U1-Muddle"):
-            return self.relay_error(403, "Only the viewer on this computer can muddle files.")
+        if not self.from_this_page("X-U1-Save"):
+            return self.relay_error(403, "Only the viewer on this computer can save files.")
         q = urllib.parse.parse_qs(self.path.partition("?")[2])
-        arg = lambda k, d="": (q.get(k) or [d])[0]
-        name = os.path.basename(arg("name", "print.gcode")).strip() or "print.gcode"
-        if not JOB_NAME.match(name):
-            name = re.sub(r"[^\w .()\-]", "_", os.path.splitext(name)[0]) + ".gcode"
-        argv = []
-        try:
-            for k, flag, lo, hi in (("jitter", "--jitter", 0, 100), ("shift", "--shift", 0, 50), ("reach", "--reach", 0, 100)):
-                v = float(arg(k, "nan"))
-                if not lo <= v <= hi:
-                    raise ValueError(k)
-                argv += [flag, repr(v)]
-            argv += ["--seed", str(int(arg("seed", "7")))]
-        except ValueError as e:
-            return self.relay_error(400, f"The {e} setting isn't a number in range.")
-        if arg("direction") in ("diagonal", "gh", "random"):
-            argv += ["--direction", arg("direction")]
-        if arg("extrude") in ("flow", "keep"):
-            argv += ["--extrude", arg("extrude")]
-        if arg("skirt") == "1":
-            argv.append("--skirt")
+        name = os.path.basename((q.get("name") or [""])[0]).strip()
+        if not JOB_NAME.match(name) or ".." in name:
+            name = (re.sub(r"[^\w .()\-]", "_", os.path.splitext(name)[0]).strip(" .") or "print") + ".gcode"
         length = int(self.headers.get("Content-Length") or 0)
         if not 0 < length <= 1_000_000_000:
             return self.relay_error(413, "Send the G-code file as the request body (up to 1 GB).")
-        import contextlib, importlib.util, io, tempfile
-        with tempfile.TemporaryDirectory(prefix="u1-muddle-") as tmp:
-            src = os.path.join(tmp, name)
-            with open(src, "wb") as f:
-                while length > 0:
-                    chunk = self.rfile.read(min(length, 1 << 20))
-                    if not chunk:
-                        break
-                    f.write(chunk)
-                    length -= len(chunk)
-            spec = importlib.util.spec_from_file_location("u1_muddle", os.path.join(HERE, "muddle.py"))
-            mod = importlib.util.module_from_spec(spec)
-            report = io.StringIO()
-            try:
-                spec.loader.exec_module(mod)
-            except Exception as e:
-                return self.relay_error(500, f"The muddler didn't load: {e!r}")
-            try:
-                with MUDDLE_LOCK, contextlib.redirect_stdout(report):
-                    made = mod.main([src] + argv)
-            except mod.Fail as e:
-                return self.relay_error(400, str(e))
-            except SystemExit:
-                return self.relay_error(400, "The muddler didn't accept those settings.")
-            except Exception as e:
-                return self.relay_error(500, f"The muddler stopped: {e!r}")
-            jobs = next((d for d in JOBS_DIRS if os.path.isdir(d)), JOBS)
-            os.makedirs(jobs, exist_ok=True)
-            out_name = os.path.basename(made)
-            base, ext = os.path.splitext(out_name)
-            k = 2
-            while os.path.exists(os.path.join(jobs, out_name)):  # never overwrite: a new version gets a new name
+        jobs = next((d for d in JOBS_DIRS if os.path.isdir(d)), JOBS)
+        os.makedirs(jobs, exist_ok=True)
+        base, ext = os.path.splitext(name)
+        out_name, k = name, 2
+        with live.quiet:  # the page shows it already; the folder watcher needn't announce it
+            while os.path.exists(os.path.join(jobs, out_name)):  # never overwrite
                 out_name = f"{base} ({k}){ext}"
                 k += 1
             dest = os.path.join(jobs, out_name)
-            with live.quiet:  # the page opens it itself; the folder watcher needn't announce it
-                shutil.move(made, dest)
-                live.seen[out_name] = job_sig(dest)
-        body = json.dumps({"file": out_name, "sig": job_sig(dest), "report": report.getvalue().replace(made, dest)},
-                          ensure_ascii=False).encode()
+            part = dest + ".part"
+            try:
+                with open(part, "wb") as f:
+                    while length > 0:
+                        chunk = self.rfile.read(min(length, 1 << 20))
+                        if not chunk:
+                            raise OSError("the upload stopped part-way")
+                        f.write(chunk)
+                        length -= len(chunk)
+                os.replace(part, dest)
+            except OSError as e:
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
+                return self.relay_error(500, f"Couldn't save it: {e}")
+            live.seen[out_name] = job_sig(dest)
+        body = json.dumps({"file": out_name, "sig": job_sig(dest)}, ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

@@ -207,13 +207,24 @@ dialog.send .status.warn { background: color-mix(in srgb, var(--warn) 16%, trans
 dialog.send .status a { color: inherit; font-weight: 600; }
 dialog.send .prog { width: 100%; background: var(--chip); }
 dialog.send .prog i { background: var(--accent); }
-dialog.send input[type="number"], dialog.send select { border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 7px 10px; font: 13px var(--f-mono); min-width: 0; }
-dialog.send input[type="number"] { width: 110px; }
-dialog.send select { width: 100%; }
-dialog.send input[type="range"] { flex: 1; min-width: 160px; accent-color: var(--accent); }
-dialog.send .mgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
-dialog.send .mval { font: 500 15px var(--f-mono); min-width: 70px; text-align: right; }
-@media (max-width: 520px) { dialog.send .mgrid { grid-template-columns: 1fr; } }
+.mud .field { display: flex; flex-direction: column; gap: 4px; }
+.mud .field > span { font-size: 12.5px; font-weight: 500; display: flex; justify-content: space-between; gap: 8px; }
+.mud .field > span output { font: 500 13px var(--f-mono); }
+.mud input[type="range"] { width: 100%; accent-color: var(--accent); }
+.mud input[type="number"], .mud select { border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 6px 9px; font: 13px var(--f-mono); min-width: 0; }
+.mud select { width: 100%; }
+.mud input[type="number"] { width: 100px; }
+.mud .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.mud .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+.mud .hint { font-size: 12px; color: var(--muted); margin: 0; }
+.mud label.tick { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.mud label.tick input { margin-top: 3px; accent-color: var(--accent); }
+.mud .mstate { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.mud .mstate b { font-weight: 600; }
+.mud .busy { color: var(--muted); font-size: 12.5px; margin: 0; min-height: 1.2em; }
+.mud .msg { font-size: 12.5px; border-radius: 8px; padding: 8px 10px; background: var(--chip); overflow-wrap: anywhere; margin: 0; }
+.mud .msg.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.mud .msg.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
 .mtable { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 6px; }
 .mtable th, .mtable td { text-align: right; padding: 3px 0 3px 10px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .mtable th:first-child, .mtable td:first-child { text-align: left; padding-left: 0; }
@@ -256,7 +267,7 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
     <div class="railbtns">
       <a class="btn" id="calLink" href="calibration" hidden>Calibration</a>
       <button class="btn" id="sampleBtn" type="button">Load example</button>
-      <button class="btn" id="muddleBtn" type="button" hidden disabled title="Open your own G-code file to muddle it">Muddle</button>
+      <button class="btn" id="muddleBtn" type="button" disabled title="Open your own G-code file to muddle it">Muddle</button>
       <button class="btn" id="sendBtn" type="button" disabled title="Open your own G-code file to send it">Send to printer</button>
       <label class="btn primary" for="fileInput">Open G-code</label>
       <input type="file" id="fileInput" accept=".gcode,.gco,.g,.txt" multiple hidden>
@@ -298,54 +309,6 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
     </form>
   </dialog>
 
-  <dialog class="send" id="muddleDlg" aria-labelledby="muddleTitle">
-    <form method="dialog" id="muddleForm">
-      <div>
-        <h2 id="muddleTitle">Muddle this print</h2>
-        <p class="filebox" id="muddleFile"></p>
-        <p class="hint">Shuffles and shifts the moves in every layer, like the muddler on your website. The result opens in a new tab and is saved in the U1 jobs folder. This file stays as it is.</p>
-      </div>
-      <label class="field"><span>Jitter: how messy</span>
-        <div class="row"><input type="range" id="mJitter" min="0" max="1" step="0.01" value="0.3" aria-describedby="mJitterHint"><output class="mval" id="mJitterOut" for="mJitter">0.30%</output></div>
-        <p class="hint" id="mJitterHint">0 is the clean print. 1% is the top of the website's gauge.</p>
-      </label>
-      <div class="mgrid">
-        <label class="field"><span>Shift at full jitter (mm)</span>
-          <input type="number" id="mShift" min="0" max="50" step="0.1" value="3">
-          <p class="hint" id="mShiftHint"></p>
-        </label>
-        <label class="field"><span>Reach</span>
-          <input type="number" id="mReach" min="0" max="100" step="0.1" value="1">
-          <p class="hint">How far along the path a move can swap places. 1 is the website's.</p>
-        </label>
-        <label class="field"><span>Seed</span>
-          <div class="row"><input type="number" id="mSeed" min="1" max="2147483646" step="1" value="7"><button class="btn small" type="button" id="mSeedNew">New seed</button></div>
-          <p class="hint">Same settings, another seed: a different nest.</p>
-        </label>
-        <label class="field"><span>Direction of the shift</span>
-          <select id="mDir">
-            <option value="diagonal">Diagonal (reel)</option>
-            <option value="gh">Diagonal (Grasshopper)</option>
-            <option value="random">Each move its own way</option>
-          </select>
-        </label>
-      </div>
-      <label class="field"><span>Plastic</span>
-        <select id="mExtrude">
-          <option value="flow">Full bead along each new move (prints solid strands)</option>
-          <option value="keep">Each move keeps its own plastic (thinner strands)</option>
-        </select>
-      </label>
-      <label class="tick"><input type="checkbox" id="mSkirt"> <span>Muddle the skirt or brim too (normally printed as sliced)</span></label>
-      <div class="status" id="muddleStatus" hidden role="status" aria-live="polite"></div>
-      <div class="row end">
-        <button class="btn" type="button" id="muddleReset">Website settings</button>
-        <button class="btn" type="button" id="muddleCancel">Close</button>
-        <button class="btn primary" type="submit" id="muddleGo">Muddle</button>
-      </div>
-    </form>
-  </dialog>
-
   <main class="work">
     <section class="stage-col">
       <div class="stage" id="stage">
@@ -372,6 +335,7 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
         </div>
         <div class="legend" id="legend"></div>
         <div class="hud" id="hud" aria-live="polite"></div>
+        <div class="banner" id="mudBanner" hidden>Muddled preview, not saved yet</div>
         <div class="banner" id="sampleBanner">Example print made in your browser. Open your own file to inspect it.</div>
         <div class="drop" id="drop" hidden>Drop the G-code file to open it</div>
         <div class="loading" id="loading" hidden>
@@ -407,9 +371,45 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
         <button role="tab" id="tab-checks" aria-controls="p-checks" aria-selected="false">Checks <span class="count" id="checkCount">0</span></button>
         <button role="tab" id="tab-tools" aria-controls="p-tools" aria-selected="false">Tools</button>
         <button role="tab" id="tab-code" aria-controls="p-code" aria-selected="false">G-code</button>
+        <button role="tab" id="tab-muddle" aria-controls="p-muddle" aria-selected="false">Muddle</button>
       </div>
       <div class="panels">
         <section class="panel" id="p-summary" role="tabpanel" aria-labelledby="tab-summary"></section>
+        <section class="panel mud" id="p-muddle" role="tabpanel" aria-labelledby="tab-muddle" hidden>
+          <div class="mstate"><span id="mState">Showing the clean print.</span><button class="btn small" type="button" id="mToggle">Show muddled</button></div>
+          <label class="field"><span>Jitter: how messy <output id="mJitterOut" for="mJitter">0.30%</output></span>
+            <input type="range" id="mJitter" min="0" max="1" step="0.01" value="0.3">
+            <p class="hint">0 is the clean print. 1% is the top of the website's gauge.</p>
+          </label>
+          <label class="field"><span>Shift at full jitter <output id="mShiftOut" for="mShift">3.0 mm</output></span>
+            <input type="range" id="mShift" min="0" max="10" step="0.1" value="3">
+            <p class="hint" id="mShiftHint"></p>
+          </label>
+          <label class="field"><span>Reach <output id="mReachOut" for="mReach">1.0</output></span>
+            <input type="range" id="mReach" min="0" max="5" step="0.1" value="1">
+            <p class="hint">How far along the path a move can swap places. 1 is the website's.</p>
+          </label>
+          <div class="grid2">
+            <label class="field"><span>Seed</span>
+              <div class="row"><input type="number" id="mSeed" min="1" max="2147483646" step="1" value="7"><button class="btn small" type="button" id="mSeedNew">New seed</button></div>
+            </label>
+            <label class="field"><span>Direction</span>
+              <select id="mDir"><option value="diagonal">Diagonal (reel)</option><option value="gh">Diagonal (Grasshopper)</option><option value="random">Each move its own way</option></select>
+            </label>
+          </div>
+          <label class="field"><span>Plastic</span>
+            <select id="mExtrude"><option value="flow">Full bead along each new move</option><option value="keep">Each move keeps its own plastic (thinner)</option></select>
+          </label>
+          <label class="tick"><input type="checkbox" id="mSkirt"> <span>Muddle the skirt or brim too</span></label>
+          <p class="busy" id="mBusy" aria-live="polite"></p>
+          <div id="mNumbers"></div>
+          <p class="msg" id="mMsg" hidden role="status" aria-live="polite"></p>
+          <div class="row">
+            <button class="btn primary" type="button" id="mSave" disabled>Save muddled file</button>
+            <button class="btn" type="button" id="mReset">Website settings</button>
+          </div>
+          <p class="note">Each change shows in the 3D view, Summary and Checks straight away. Nothing is saved until you press Save. Send to printer sends what's on screen.</p>
+        </section>
         <section class="panel" id="p-checks" role="tabpanel" aria-labelledby="tab-checks" hidden></section>
         <section class="panel" id="p-tools" role="tabpanel" aria-labelledby="tab-tools" hidden></section>
         <section class="panel" id="p-code" role="tabpanel" aria-labelledby="tab-code" hidden>
@@ -426,6 +426,255 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
   </main>
 </div>
 
+<script type="text/plain" id="muddle-src">
+/* The G-code muddler, in the page: a line-for-line port of launcher/muddle.py (the gcode-muddler skill's
+   engine, itself a port of Reel Studio's muddle()), for the live preview. Same random sequence, order and
+   number formatting, so it writes the same file the skill does. Website settings: 1% gauge, no point
+   spacing, no thinning. Runs as a worker: post {text, opts}, get back {text, rep} or {error}. */
+const MUDDLE_MOD = 2147483647, KEEP_CAP = 1.5;
+const PACK_NUM = /([XYZE])(-?\d*\.?\d+)/g, WORD = /([A-Za-z])(-?[\d.]*)/g;
+const MOVE = /^G0?[01](?!\d)/, ARC = /^G0?[23](?!\d)/;
+class MuddleFail extends Error {}
+const jround = (v) => Math.floor(v + 0.5);
+// Python's f'{v:.{nd}f}': correctly rounded, ties to even
+function pyFixed(v, nd) {
+  const s = v.toFixed(nd), p = Math.pow(10, nd), y = Math.abs(v) * p, fl = Math.floor(y);
+  if (y - fl === 0.5 && (2 * fl + 1) / (2 * p) === Math.abs(v) && fl % 2 === 0) {  // an exact tie: toFixed rounds up, Python to even
+    const t = (fl / p).toFixed(nd); return v < 0 ? '-' + t : t;
+  }
+  return s;
+}
+function num(v, nd) {
+  let s = pyFixed(v, nd);
+  if (s.indexOf('.') >= 0) s = s.replace(/0+$/, '').replace(/\.$/, '');
+  return (s === '' || s === '-0') ? '0' : s;
+}
+const pyG = (v) => String(+v.toPrecision(6));
+const findall = (re, s) => { re.lastIndex = 0; const out = []; let m; while ((m = re.exec(s))) { out.push([m[1], m[2]]); if (m[0] === '') re.lastIndex++; } return out; };
+const eolOf = (raw) => raw.endsWith('\r\n') ? '\r\n' : '\n';
+const pyStrip = (s) => s.replace(/^[\s]+|[\s]+$/g, '');
+
+function parseG(text) {
+  const lines = text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) || [];
+  let x = 0, y = 0, z = 0, eReg = 0, rel = false, layer = -1, started = false, feat = 0, feed = 0;
+  let first = null, arcs = 0, sim = false, area = null;
+  const recs = [], N = lines.length, relAt = new Array(N + 1), eregAt = new Float64Array(N + 1), deOf = new Map(), prevOf = new Map();
+  for (let li = 0; li < N; li++) {
+    const raw = lines[li];
+    relAt[li] = rel; eregAt[li] = eReg;
+    if (li < 5 && raw.includes('Reel Studio') && raw.includes('SIMULATED')) sim = true;
+    if (raw.startsWith('; printable_area = ')) {
+      const pts = raw.split('=').slice(1).join('=').trim().split(',').filter(p => p.includes('x')).map(p => p.split('x').map(parseFloat));
+      if (pts.length) area = [Math.min(...pts.map(p => p[0])), Math.max(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[1]))];
+    }
+    if (raw.startsWith(';LAYER_CHANGE') || raw.startsWith(';LAYER:')) { if (!started) first = li; started = true; layer++; continue; }
+    if (raw.startsWith(';TYPE:')) { const t = pyStrip(raw.slice(6)).toLowerCase(); feat = (t.includes('skirt') || t.includes('brim')) ? 1 : 0; continue; }
+    const k = raw.indexOf(';'), line = pyStrip(k >= 0 ? raw.slice(0, k) : raw);
+    if (!line) continue;
+    if (line.startsWith('M82')) { rel = false; continue; }
+    if (line.startsWith('M83')) { rel = true; continue; }
+    if (line.startsWith('G92')) { const m = /E(-?\d*\.?\d+)/.exec(line); if (m) eReg = parseFloat(m[1]); continue; }
+    if (started && ARC.test(line) && /[XY]-?[\d.]/.test(line)) arcs++;
+    if (!(line.startsWith('G0') || line.startsWith('G1'))) continue;
+    const d = {}; for (const [L, v] of findall(PACK_NUM, line)) d[L] = v;
+    const ox = x, oy = y;
+    if ('X' in d) x = parseFloat(d.X);
+    if ('Y' in d) y = parseFloat(d.Y);
+    if ('Z' in d) z = parseFloat(d.Z);
+    const fm = /F(\d*\.?\d+)/.exec(line); if (fm) feed = parseFloat(fm[1]);
+    if ('X' in d || 'Y' in d) prevOf.set(li, [ox, oy]);
+    let de = 0;
+    if ('E' in d) { const v = parseFloat(d.E); if (rel) de = v; else { de = v - eReg; eReg = v; } deOf.set(li, de); }
+    if (!started) continue;
+    if (!('X' in d) && !('Y' in d)) continue;
+    const kind = (line.startsWith('G1') && de > 0) ? 1 : (line.startsWith('G1') ? 2 : 0);
+    const olen = Math.hypot(x - ox, y - oy);
+    recs.push({ li, x, y, z, l: Math.max(layer, 0), k: kind, f: feat, hz: 'Z' in d, de, olen, rate: (kind === 1 && olen > 1e-4) ? de / olen : 0, fd: feed });
+  }
+  relAt[N] = rel; eregAt[N] = eReg;
+  while (recs.length && recs[recs.length - 1].k !== 1) recs.pop();
+  if (first === null || !recs.length) throw new MuddleFail('no layer markers (;LAYER_CHANGE or ;LAYER:) or no printing moves after them: slice it with Orca, Prusa or Cura');
+  return { lines, recs, first, last: recs[recs.length - 1].li, arcs, sim, area, relAt, eregAt, deOf, prevOf, layers: layer + 1 };
+}
+
+function muddleMoves(mp, j, maxJ, XY, reach, seed, direction) {
+  let s = Math.trunc(seed) || 7, s2 = ((Math.trunc(seed) || 7) * 48271 + 12345) % MUDDLE_MOD || 1;
+  const rnd = () => { s = s * 16807 % MUDDLE_MOD; return s / MUDDLE_MOD; };
+  const rnd2 = () => { s2 = s2 * 16807 % MUDDLE_MOD; return s2 / MUDDLE_MOD; };
+  const A = XY * j / maxJ, order = [], nAll = mp.length;
+  let i = 0;
+  while (i < nAll) {
+    const l = mp[i].l; let jj = i;
+    while (jj < nAll && mp[jj].l === l) jj++;
+    const n = jj - i; let g = 0;
+    const K = new Float64Array(n), R = new Float64Array(n), G = new Float64Array(n), DX = new Float64Array(n), DY = new Float64Array(n);
+    for (let t = 0; t < n; t++) {
+      const p = mp[i + t];
+      K[t] = Math.fround(rnd() * 2 - 1); R[t] = Math.fround(rnd() * 2 - 1);
+      if (p.k !== 1) { g++; G[t] = g; g++; } else G[t] = g;
+      if (direction === 'random') { const a = rnd2() * Math.PI; DX[t] = Math.fround(Math.sqrt(2) * Math.cos(a)); DY[t] = Math.fround(Math.sqrt(2) * Math.sin(a)); }
+      else { DX[t] = 1; DY[t] = 1; }
+    }
+    const idx = Array.from({ length: n }, (_, t) => t);
+    if (j > 0) {
+      const fk = j / maxJ * .01, kk = new Float64Array(n);
+      for (let t = 0; t < n; t++) kk[t] = t + K[t] * fk * n * reach;
+      idx.sort((a, b) => (G[a] - G[b]) || (kk[a] - kk[b]));
+    }
+    for (const t of idx) {
+      const p = mp[i + t], d = jround(R[t] * A * 1000) / 1000;
+      p.nx = p.xo + d * DX[t];
+      p.ny = direction === 'gh' ? p.yo + d * DY[t] : p.yo - d * DY[t];
+      p.d = d; order.push(i + t);
+    }
+    i = jj;
+  }
+  let le = -1, prev = false;
+  for (const q of order) {
+    const p = mp[q];
+    if (p.k === 1) { p.ext = q > le && prev; le = q; } else p.ext = false;
+    prev = true;
+  }
+  return order;
+}
+
+function rewrite(code, comment, eol, repl) {
+  const out = [], done = new Set();
+  for (const [L, v] of findall(WORD, code)) {
+    const U = L.toUpperCase();
+    if (U in repl) { done.add(U); if (repl[U] !== null) out.push(U + repl[U]); }
+    else out.push(L + v);
+  }
+  for (const U of ['X', 'Y', 'Z', 'E', 'F']) if (U in repl && !done.has(U) && repl[U] !== null) out.push(U + repl[U]);
+  const cmd = out[0], rank = { X: 0, Y: 1, Z: 2, E: 3, F: 4 };
+  const rest = out.slice(1).sort((a, b) => (rank[a[0]] ?? 5) - (rank[b[0]] ?? 5));
+  return [cmd, ...rest].join(' ') + (comment ? ' ;' + comment : '') + eol;
+}
+
+// opts: {name, jitter (percent of the 1% gauge's scale), shift, reach, seed, direction, extrude, skirt}
+function muddleGcode(src, o) {
+  const maxJ = .01, spacing = 0, extrude = o.extrude === 'keep' ? 'keep' : 'flow';
+  const dirName = o.direction === 'random' ? 'random' : o.direction === 'gh' ? 'gh' : 'diagonal';
+  const share = o.jitter / 100 / maxJ;
+  if (share < 0) throw new MuddleFail('the jitter can\'t be below 0');
+  const jit = jround(share * maxJ / 1e-6) * 1e-6, shareEff = jit / maxJ, thinF = 1;
+  const D = typeof src === 'string' ? parseG(src) : src;
+  if (D.sim) throw new MuddleFail('this file was sliced for a SIMULATED nozzle (Reel Studio, for the video only): the U1 has no such nozzle. Slice the STL again for 0.8 or 0.4 and muddle that.');
+  if (D.arcs) throw new MuddleFail(`${D.arcs} arc moves (G2/G3 with X or Y) in the print: turn off arc fitting in the slicer and slice again`);
+  const pts = D.recs.filter(r => o.skirt || !r.f);
+  const mp = pts.map(p => Object.assign({}, p, { src: p, xo: p.x, yo: p.y, zo: p.z }));
+  const order = muddleMoves(mp, jit, maxJ, +o.shift, +o.reach, o.seed, dirName);
+  const ownLines = new Set(pts.map(r => r.li)), slots = new Map();
+  mp.forEach((p, q) => { const a = slots.get(p.src.li); if (a) a.push(q); else slots.set(p.src.li, [q]); });
+  const { lines, first, last, relAt, eregAt, deOf, prevOf } = D;
+  const out = []; let cx = 0, cy = 0, cf = 0;
+  const st = { print: 0, dry: 0, travel: 0, eClean: 0, eNew: 0, lenClean: 0, lenNew: 0, longest: 0, strands: [], xmin: 1e9, xmax: -1e9, ymin: 1e9, ymax: -1e9, maxratio: 0 };
+  for (const p of pts) if (p.k === 1) { st.eClean += p.de; st.lenClean += p.olen; }
+  const track = (code) => {
+    for (const [L, v] of findall(WORD, code)) {
+      if (v === '' || v === '-' || v === '.') continue;
+      const U = L.toUpperCase();
+      if (U === 'X') cx = parseFloat(v); if (U === 'Y') cy = parseFloat(v); if (U === 'F') cf = parseFloat(v);
+    }
+  };
+  const head = `; G-code muddler: jitter ${num(jit * 100, 4)}% (${num(shareEff, 3)} of the ${num(maxJ * 100, 3)}% gauge), shift up to `
+    + `${num(+o.shift * shareEff, 3)}mm, reach ${num(+o.reach, 3)}, seed ${o.seed}, ${dirName}, spacing as sliced, extrude ${extrude}; from ${o.name}\n`
+    + '; The time and filament estimates in the header are the clean print\'s.\n';
+  const bodyRel = relAt[first]; let headAt = null;
+  for (let li = 0; li < lines.length; li++) {
+    const raw = lines[li], eol = eolOf(raw);
+    if (li < first || li > last) {
+      if (li === last + 1 && !relAt[li]) out.push(`G92 E${num(eregAt[li], 5)}${eol}M82${eol}`);
+      out.push(raw);
+      const k = raw.indexOf(';'), code = pyStrip(k >= 0 ? raw.slice(0, k) : raw);
+      if (MOVE.test(code)) track(code);
+      continue;
+    }
+    if (li === first) {
+      out.push(head.replace(/\n/g, eol)); headAt = out.length; out.push(raw);
+      if (!bodyRel) out.push('M83 ; the muddled print is written in relative E' + eol);
+      continue;
+    }
+    const body = raw.replace(/[\r\n]+$/, ''), sc = body.indexOf(';');
+    const code = pyStrip(sc >= 0 ? body.slice(0, sc) : body), comment = sc >= 0 ? body.slice(sc + 1) : '';
+    if (code.startsWith('M82')) continue;
+    const sl = slots.get(li);
+    if (sl) {
+      for (const q of sl) {
+        const p = mp[order[q]], nx = p.nx, ny = p.ny;
+        st.xmin = Math.min(st.xmin, nx); st.xmax = Math.max(st.xmax, nx); st.ymin = Math.min(st.ymin, ny); st.ymax = Math.max(st.ymax, ny);
+        if (p.k !== 1) {
+          const repl = { X: num(nx, 3), Y: num(ny, 3) };
+          if (deOf.has(li) && !relAt[li]) repl.E = num(deOf.get(li), 5);
+          out.push(rewrite(code, pyStrip(comment), eol, repl)); st.travel++;
+          track(code);
+        } else {
+          const ln = Math.hypot(nx - cx, ny - cy); let amt = 0;
+          if (p.ext && ln > 1e-3) amt = extrude === 'flow' ? p.rate * ln * thinF : Math.min(p.de, p.rate * ln * KEEP_CAP);
+          let w = 'G1 X' + num(nx, 3) + ' Y' + num(ny, 3);
+          if (p.hz) w += ' Z' + num(p.zo, 3);
+          if (amt >= 5e-6) {
+            w += ' E' + num(amt, 5); st.print++; st.eNew += amt; st.lenNew += ln;
+            st.longest = Math.max(st.longest, ln); st.strands.push(ln);
+            if (p.rate > 0) st.maxratio = Math.max(st.maxratio, amt / ln / p.rate);
+          } else st.dry++;
+          if (p.fd > 0 && Math.abs(p.fd - cf) > 1e-6) { w += ' F' + num(p.fd, 3); cf = p.fd; }
+          out.push(w + eol);
+        }
+        cx = nx; cy = ny;
+      }
+      continue;
+    }
+    if (ownLines.has(li)) {
+      const fw = findall(WORD, code).filter(([L]) => L.toUpperCase() === 'F').map(([, v]) => v);
+      if (fw.length) { out.push('G1 F' + fw[0] + eol); cf = parseFloat(fw[0]); }
+      continue;
+    }
+    if (MOVE.test(code)) {
+      const pv = prevOf.get(li);
+      if (pv && (deOf.get(li) || 0) > 0 && Math.hypot(cx - pv[0], cy - pv[1]) > .01) out.push(`G0 X${num(pv[0], 3)} Y${num(pv[1], 3)}${eol}`);
+      if (deOf.has(li) && !relAt[li]) out.push(rewrite(code, pyStrip(comment), eol, { E: num(deOf.get(li), 5) }));
+      else out.push(raw);
+      track(code);
+      continue;
+    }
+    out.push(raw);
+  }
+  const area = D.area; let inside = true;
+  if (area) inside = area[0] <= st.xmin && st.xmax <= area[1] && area[2] <= st.ymin && st.ymax <= area[3];
+  const S = st.strands.slice().sort((a, b) => a - b), med = S.length ? S[S.length >> 1] : 0;
+  const clean = pts.filter(p => p.k === 1).map(p => p.olen).sort((a, b) => a - b);
+  const rep = { jitter_pct: num(jit * 100, 4), gauge_share: num(shareEff, 3), gauge_top_pct: num(maxJ * 100, 3),
+    shift_mm: num(+o.shift * shareEff, 3), shift_top_mm: num(+o.shift, 3), reach: num(+o.reach, 3), seed: String(o.seed), direction: dirName,
+    spacing_mm: num(spacing, 3), extrude, thinner_pct: num((1 - thinF) * 100, 1), skirt: o.skirt ? 'muddled' : 'as sliced', source: o.name,
+    moves_muddled: String(mp.length), moves_print: String(st.print), moves_dry: String(st.dry), moves_travel: String(st.travel),
+    strand_longest_mm: pyFixed(st.longest, 1), strand_median_mm: pyFixed(med, 2),
+    clean_strand_longest_mm: pyFixed(clean.length ? clean[clean.length - 1] : 0, 1), clean_strand_median_mm: pyFixed(clean.length ? clean[clean.length >> 1] : 0, 2),
+    filament_clean_mm: pyFixed(st.eClean, 0), filament_mm: pyFixed(st.eNew, 0), path_clean_mm: pyFixed(st.lenClean, 0), path_mm: pyFixed(st.lenNew, 0),
+    flow_max_ratio: pyFixed(st.maxratio, 2), bed_x: `${pyFixed(st.xmin, 1)} ${pyFixed(st.xmax, 1)}`, bed_y: `${pyFixed(st.ymin, 1)} ${pyFixed(st.ymax, 1)}`,
+    bed_check: area ? (inside ? 'inside' : 'off the bed') : 'no printable area in the file',
+    printable_area: area ? `${pyG(area[0])} ${pyG(area[1])} ${pyG(area[2])} ${pyG(area[3])}` : '' };
+  if (headAt !== null) {
+    const e0 = eolOf(lines[first]);
+    out.splice(headAt, 0, Object.entries(rep).map(([k, v]) => `; muddle_${k} = ${v}${e0}`).join(''));
+  }
+  return { text: out.join(''), rep, inside, jit };
+}
+if (typeof self !== 'undefined' && typeof window === 'undefined') {
+  let cache = { key: null, D: null };  // the file read once; each change of settings muddles it again
+  self.onmessage = async (ev) => {
+    const { id, key, file, text, opts } = ev.data;
+    try {
+      if (file || text !== undefined) cache = { key, D: parseG(text !== undefined ? text : await file.text()) };
+      else if (cache.key !== key) throw new MuddleFail('the file to muddle went missing: try again');
+      const r = muddleGcode(cache.D, opts);
+      self.postMessage({ id, text: r.text, rep: r.rep, inside: r.inside });
+    } catch (e) {
+      self.postMessage({ id, error: e instanceof MuddleFail ? e.message : 'the muddler stopped: ' + (e && e.message || e) });
+    }
+  };
+}
+</script>
 <script type="text/plain" id="worker-src">
 'use strict';
 const TYPE_NAMES = ['Other','Outer wall','Inner wall','Overhang wall','Sparse infill','Solid infill','Top surface','Bottom surface','Ironing','Bridge','Internal bridge','Gap infill','Skirt','Brim','Support','Support interface','Support transition','Prime tower','Custom'];
@@ -1365,7 +1614,7 @@ Object.entries(tgs).forEach(([id, key]) => { const el = $(id); el.checked = !!st
 document.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', String(+x.dataset.mode === state.mode)));
 
 // ---------- tabs ----------
-const tabs = ['summary', 'checks', 'tools', 'code'];
+const tabs = ['summary', 'checks', 'tools', 'code', 'muddle'];
 function showTab(name) {
   tabs.forEach(t => { $('tab-' + t).setAttribute('aria-selected', String(t === name)); $('p-' + t).hidden = t !== name; });
   try { localStorage.setItem('u1v-tab', name); } catch (e) {}
@@ -1707,8 +1956,12 @@ const currentPanel = () => tabs.find(t => !$('p-' + t).hidden) || 'summary';
 // remember how a tab is being looked at; only the tab on screen can be asked
 function saveView(doc) {
   if (!doc || doc !== cur || !doc.D || D !== doc.D || !camera) return;
+  doc.view = viewNow();
+}
+// how the view on screen is being looked at
+function viewNow() {
   const L = D.lStart.length - 1, cnt = layerEnd(state.lmax) - D.lStart[state.lmax];
-  doc.view = { lmin: state.lmin, lmax: state.lmax, mv: state.mv, full: state.lmax === L && state.mv >= cnt,
+  return { lmin: state.lmin, lmax: state.lmax, mv: state.mv, full: state.lmax === L && state.mv >= cnt,
     cam: camera.position.toArray(), target: controls.target.toArray(), near: camera.near, far: camera.far,
     toolOn: Array.from(toolOn), typeOn: Array.from(typeOn), panel: currentPanel() };
 }
@@ -1721,7 +1974,7 @@ function display(doc) {
   $('fileLine').textContent = `${D.name} · ${fmtBytes(D.size)} · read in ${fmtNum(D.parseMs / 1000, 1)} s`;
   $('sampleBanner').hidden = !isSample;
   $('sendBtn').disabled = isSample; $('sendBtn').title = isSample ? 'Open your own G-code file to send it' : 'Upload this file to your printer through Moonraker';
-  $('muddleBtn').disabled = isSample; $('muddleBtn').title = isSample ? 'Open your own G-code file to muddle it' : 'Make a muddled copy of this file, in a new tab';
+  $('muddleBtn').disabled = isSample; $('muddleBtn').title = isSample ? 'Open your own G-code file to muddle it' : 'Muddle this file and watch it change as you move the sliders';
   renderSummary(); renderChecks(); renderTools(); renderCommands(); drawLegend();
   const L = D.lStart.length - 1;
   lmin.max = String(L); lmax.max = String(L);
@@ -1736,6 +1989,8 @@ function display(doc) {
     if (v.panel && tabs.includes(v.panel)) showTab(v.panel);
   } else { state.lmin = 0; setLayers(0, L); fitView('iso'); }
   showLoading(false);
+  if (!doc.preview && mud.on) stopPreview(false);  // the clean print is back on screen (its file changed, say)
+  mudUI();
   renderDocTabs();
   if (pendingSend && doc.kind === 'jobs' && doc.name === pendingSend) { pendingSend = null; openSend(); }
 }
@@ -1747,6 +2002,7 @@ function ensure(doc) {
   else if (doc.kind === 'sample') { doc.text = makeSample(); doc.blob = new Blob([doc.text]); parse(doc); }
 }
 function activate(doc) {
+  stopPreview(false);
   if (cur && cur !== doc) saveView(cur);
   setPlaying(false);
   cur = doc; doc.used = performance.now();
@@ -2239,76 +2495,144 @@ function makeSample() {
   return L.join('\n');
 }
 
-// ---------- muddle (the gcode-muddler skill's engine, run by the launcher) ----------
-// The launcher runs launcher/muddle.py on the open file and saves the result in the U1 jobs folder;
-// the result opens here in its own tab. The muddler writes its numbers into the file (; muddle_... = ...),
-// which the Summary and Checks read.
+// ---------- muddle: a live preview in the page, saved through the launcher ----------
+// The muddler runs in the page (#muddle-src, a port of launcher/muddle.py that writes the same file byte for
+// byte), so every change to the settings shows in the 3D view, Summary and Checks at once. The open tab shows
+// the muddled version until Show clean or another tab; Save writes it into the U1 jobs folder.
 const MUDDLE_KEY = 'u1v-muddle';
 const MUDDLE_SITE = { jitter: 0.3, shift: 3, reach: 1, seed: 7, dir: 'diagonal', extrude: 'flow', skirt: false };
-const muddleDlg = $('muddleDlg');
-let muddleBusy = null;
+const mud = { on: false, doc: null, worker: null, wkey: '', seq: 0, busy: false, pending: false, shown: null, saved: '', err: '' };
 function muddlePrefs() { try { return Object.assign({}, MUDDLE_SITE, JSON.parse(localStorage.getItem(MUDDLE_KEY) || '{}')); } catch (e) { return Object.assign({}, MUDDLE_SITE); } }
 function muddleSet(p) {
   $('mJitter').value = p.jitter; $('mShift').value = p.shift; $('mReach').value = p.reach; $('mSeed').value = p.seed;
-  $('mDir').value = p.dir; $('mExtrude').value = p.extrude; $('mSkirt').checked = !!p.skirt; muddleShow();
+  $('mDir').value = p.dir; $('mExtrude').value = p.extrude; $('mSkirt').checked = !!p.skirt; muddleLabels();
 }
 function muddleGet() {
-  return { jitter: +$('mJitter').value, shift: +$('mShift').value, reach: +$('mReach').value, seed: Math.round(+$('mSeed').value),
+  const seed = Math.max(1, Math.min(2147483646, Math.round(+$('mSeed').value) || 7));
+  return { jitter: +$('mJitter').value, shift: +$('mShift').value, reach: +$('mReach').value, seed,
     dir: $('mDir').value, extrude: $('mExtrude').value, skirt: $('mSkirt').checked };
 }
-function muddleShow() {
-  const j = +$('mJitter').value, sh = +$('mShift').value || 0;
+function muddleLabels() {
+  const j = +$('mJitter').value, sh = +$('mShift').value;
   $('mJitterOut').textContent = fmtNum(j, 2) + '%';
+  $('mShiftOut').textContent = fmtNum(sh, 1) + ' mm';
+  $('mReachOut').textContent = fmtNum(+$('mReach').value, 1);
   $('mShiftHint').textContent = j > 0 ? `At this jitter, moves slide up to ${fmtNum(sh * j, 2)} mm.` : 'At 0 jitter nothing moves.';
 }
-function setMuddleStatus(kind, html) { const el = $('muddleStatus'); el.hidden = !html; el.className = 'status' + (kind ? ' ' + kind : ''); el.innerHTML = html || ''; }
-function openMuddle() {
-  if (!D || isSample || !srcBlob) return;
-  muddleSet(muddlePrefs());
-  $('muddleFile').textContent = `${D.name} · ${fmtBytes(D.size)}`;
-  setMuddleStatus('', '');
-  if (typeof muddleDlg.showModal === 'function') muddleDlg.showModal(); else muddleDlg.setAttribute('open', '');
-  $('muddleGo').focus();
+function mudMsg(kind, html) { const el = $('mMsg'); el.hidden = !html; el.className = 'msg' + (kind ? ' ' + kind : ''); el.innerHTML = html || ''; }
+function mudUI() {
+  const sh = mud.on && mud.shown;
+  $('mState').innerHTML = isSample && !mud.on ? 'Open your own G-code file to muddle it.'
+    : !mud.on ? 'Showing the clean print.'
+    : mud.saved ? '<b>Showing the muddled print.</b> Saved.' : '<b>Showing the muddled preview.</b> Not saved yet.';
+  $('mToggle').textContent = mud.on ? 'Show clean' : 'Show muddled';
+  $('mToggle').disabled = isSample && !mud.on;
+  $('mSave').disabled = !sh || mud.busy || !mud.shown.inside;
+  $('mSave').textContent = mud.saved ? 'Saved' : 'Save muddled file';
+  $('mudBanner').hidden = !(sh && D === mud.shown.D);
+  $('mudBanner').textContent = mud.saved ? `Muddled, saved as ${mud.saved}` : 'Muddled preview, not saved yet';
+  $('mNumbers').innerHTML = sh ? muddleSummary(mud.shown.rep) : '';
+  if (sh && !mud.shown.inside) mudMsg('bad', `This takes moves off the bed (X ${esc(mud.shown.rep.bed_x.replace(' ', '–'))}, Y ${esc(mud.shown.rep.bed_y.replace(' ', '–'))} mm), so it can't be saved. Lower the shift, or move the object on the plate.`);
+  else if (!mud.err && !mud.saved) mudMsg('', '');
 }
-function closeMuddle() { if (muddleBusy) return; if (muddleDlg.open) { if (typeof muddleDlg.close === 'function') muddleDlg.close(); else muddleDlg.removeAttribute('open'); } }
-async function runMuddle() {
-  if (muddleBusy || !srcBlob || !D) return;
-  const p = muddleGet();
-  const bad = !(p.jitter >= 0 && p.jitter <= 1) ? 'Jitter' : !(p.shift >= 0 && p.shift <= 50) ? 'Shift' : !(p.reach >= 0 && p.reach <= 100) ? 'Reach' : !(p.seed >= 1) ? 'Seed' : '';
-  if (bad) { setMuddleStatus('bad', `${bad} needs a number in range.`); return; }
-  try { localStorage.setItem(MUDDLE_KEY, JSON.stringify(p)); } catch (e) {}
-  const q = new URLSearchParams({ name: D.name, jitter: p.jitter, shift: p.shift, reach: p.reach, seed: p.seed, direction: p.dir, extrude: p.extrude, skirt: p.skirt ? '1' : '0' });
-  const ctl = new AbortController(); muddleBusy = ctl;
-  ['muddleGo', 'muddleReset', 'mSeedNew'].forEach(id => { $(id).disabled = true; }); $('muddleCancel').textContent = 'Cancel';
-  setMuddleStatus('', `Muddling ${esc(D.name)}… a big file takes a few seconds.`);
-  try {
-    const r = await fetch('api/muddle?' + q, { method: 'POST', headers: { 'X-U1-Muddle': '1', 'Content-Type': 'application/octet-stream' }, body: srcBlob, signal: ctl.signal, cache: 'no-store' });
-    let body = null; try { body = await r.json(); } catch (e) {}
-    if (!r.ok || !body || !body.file) throw new Error(body && body.error && body.error.message || (r.status === 404 || r.status === 405 ? 'The viewer\'s server is an older version without the muddler. End pythonw.exe in Task Manager (or sign out of Windows and back in), then open the U1 Viewer shortcut.' : 'The server answered ' + r.status));
-    muddleBusy = null; closeMuddle();
-    handled.add(body.file + '|' + (body.sig || ''));
-    openJob(body.file, body.sig || '');
-    showTab('summary');
-  } catch (e) {
-    const lost = e instanceof TypeError;  // the browser's "Failed to fetch": the server dropped the connection
-    setMuddleStatus('bad', e.name === 'AbortError' ? 'Stopped. Nothing was saved.' : lost
-      ? 'Not muddled: the viewer\'s server didn\'t answer. It may be an older version or stopped. End pythonw.exe in Task Manager, then open the U1 Viewer shortcut and try again.'
-      : `Not muddled: ${esc(e.message)}`);
-  } finally {
-    muddleBusy = null;
-    ['muddleGo', 'muddleReset', 'mSeedNew'].forEach(id => { $(id).disabled = false; }); $('muddleCancel').textContent = 'Close';
+function startPreview() {
+  if (!cur || isSample || !cur.blob || cur.err) { mudUI(); return; }
+  if (!mud.on) { cur.view = viewNow(); mud.on = true; mud.doc = cur; mud.shown = null; }
+  request();
+}
+// back to the clean print; redisplay: put it on screen (not when another tab is about to be shown)
+function stopPreview(redisplay) {
+  if (!mud.on) return;
+  const view = (redisplay && D && mud.shown && D === mud.shown.D) ? viewNow() : null;
+  mud.on = false; mud.shown = null; mud.saved = ''; mud.err = ''; mud.busy = false; mud.pending = false; mud.seq++;
+  if (mud.worker) { mud.worker.terminate(); mud.worker = null; mud.wkey = ''; }
+  $('mBusy').textContent = ''; mudMsg('', '');
+  if (redisplay && cur) { if (view) cur.view = view; if (cur.D) display(cur); else activate(cur); }
+  mudUI();
+}
+function request() {
+  muddleLabels();
+  if (!mud.on) return startPreview();
+  mud.saved = ''; mud.err = '';
+  try { localStorage.setItem(MUDDLE_KEY, JSON.stringify(muddleGet())); } catch (e) {}
+  if (mud.busy) { mud.pending = true; return; }
+  runMud();
+}
+function runMud() {
+  const doc = mud.doc, p = muddleGet(), id = ++mud.seq;
+  mud.busy = true; mud.pending = false; $('mBusy').textContent = 'Muddling…'; mudUI();
+  if (!mud.worker) { mud.worker = new Worker(URL.createObjectURL(new Blob([$('muddle-src').textContent], { type: 'text/javascript' }))); mud.wkey = ''; }
+  const key = `${doc.id}|${doc.sig}|${doc.blob.size}`;
+  const msg = { id, key, opts: { name: doc.name, jitter: p.jitter, shift: p.shift, reach: p.reach, seed: p.seed, direction: p.dir, extrude: p.extrude, skirt: p.skirt } };
+  if (mud.wkey !== key) { msg.file = doc.blob; mud.wkey = key; }  // the worker keeps the file read; later changes send only settings
+  mud.worker.onmessage = (ev) => mudResult(ev.data, doc);
+  mud.worker.postMessage(msg);
+}
+function mudDone() {
+  mud.busy = false; $('mBusy').textContent = ''; mudUI();
+  if (mud.pending && mud.on) runMud();
+}
+function mudResult(r, doc) {
+  if (r.id !== mud.seq || !mud.on || mud.doc !== doc) return;  // outdated
+  if (r.error) {
+    mud.wkey = ''; mud.err = r.error; mudMsg('bad', `Can't muddle this file: ${esc(r.error)}`);
+    return mudDone();
   }
+  const name = `${doc.name.replace(/\.(gcode|gco|g)$/i, '')} muddled j${r.rep.jitter_pct} s${r.rep.seed}.gcode`;
+  const blob = new File([r.text], name, { type: 'text/plain' });
+  $('mBusy').textContent = 'Drawing…';
+  const w = newWorker(), t0 = performance.now(), id = r.id;
+  w.onmessage = (ev) => {
+    const m = ev.data;
+    if (m.type === 'progress') return;
+    w.terminate();
+    if (id !== mud.seq || !mud.on || cur !== doc) return;
+    if (m.type === 'done') {
+      try {
+        const view = (mud.shown && D === mud.shown.D) || D === doc.D ? viewNow() : doc.view;  // keep the layers and camera as they are
+        mud.shown = { id: doc.id, kind: doc.kind, name, preview: true, blob, view, rep: r.rep, inside: r.inside, D: prepare(m, name, blob.size, performance.now() - t0) };
+        display(mud.shown);
+      } catch (e) { console.error(e); mud.err = e.message; mudMsg('bad', `Couldn't draw the muddled print: ${esc(e.message)}`); }
+    } else { mud.err = m.message || 'error'; mudMsg('bad', `Couldn't read the muddled print: ${esc(mud.err)}`); }
+    mudDone();
+  };
+  w.postMessage({ file: blob });
 }
-$('muddleBtn').addEventListener('click', openMuddle);
-$('muddleForm').addEventListener('submit', (e) => { e.preventDefault(); runMuddle(); });
-$('muddleCancel').addEventListener('click', () => { if (muddleBusy) muddleBusy.abort(); else closeMuddle(); });
-muddleDlg.addEventListener('cancel', (e) => { if (muddleBusy) e.preventDefault(); });
-$('muddleReset').addEventListener('click', () => muddleSet(Object.assign({}, MUDDLE_SITE)));
-$('mSeedNew').addEventListener('click', () => { $('mSeed').value = 1 + Math.floor(Math.random() * 9999); });
-['mJitter', 'mShift'].forEach(id => $(id).addEventListener('input', muddleShow));
-// only a server that can muddle shows the button (one started before the update can't)
-if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname))
-  fetch('api/muddle', { cache: 'no-store' }).then(r => { $('muddleBtn').hidden = !r.ok; }).catch(() => {});
+let saveCheck = null;
+const canSave = () => saveCheck || (saveCheck = /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
+  ? fetch('api/save', { cache: 'no-store' }).then(r => r.ok).catch(() => false) : Promise.resolve(false));
+async function saveMud() {
+  const sh = mud.shown; if (!sh || mud.busy || !sh.inside) return;
+  $('mSave').disabled = true;
+  try {
+    if (await canSave()) {
+      const r = await fetch('api/save?name=' + encodeURIComponent(sh.name), { method: 'POST', headers: { 'X-U1-Save': '1', 'Content-Type': 'text/plain' }, body: sh.blob, cache: 'no-store' });
+      let body = null; try { body = await r.json(); } catch (e) {}
+      if (!r.ok || !body || !body.file) throw new Error(body && body.error && body.error.message || 'the server answered ' + r.status);
+      if (mud.shown !== sh) return;
+      mud.saved = body.file;
+      mudMsg('ok', `Saved in the U1 jobs folder as <b>${esc(body.file)}</b>. Send to printer sends it.`);
+    } else {  // no launcher: download it instead
+      const a = document.createElement('a'); a.href = URL.createObjectURL(sh.blob); a.download = sh.name;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      mud.saved = sh.name; mudMsg('ok', `Downloaded as <b>${esc(sh.name)}</b>.`);
+    }
+  } catch (e) {
+    mudMsg('bad', e instanceof TypeError
+      ? 'Not saved: the viewer\'s server didn\'t answer. End pythonw.exe in Task Manager, open the U1 Viewer shortcut, and press Save again.'
+      : `Not saved: ${esc(e.message)}`);
+  }
+  mudUI();
+}
+$('muddleBtn').addEventListener('click', () => { showTab('muddle'); startPreview(); });
+$('tab-muddle').addEventListener('click', () => { if (!mud.on) startPreview(); });
+$('mToggle').addEventListener('click', () => { if (mud.on) stopPreview(true); else startPreview(); });
+['mJitter', 'mShift', 'mReach'].forEach(id => $(id).addEventListener('input', request));
+['mSeed', 'mDir', 'mExtrude', 'mSkirt'].forEach(id => $(id).addEventListener('change', request));
+$('mSeedNew').addEventListener('click', () => { $('mSeed').value = 1 + Math.floor(Math.random() * 9999); request(); });
+$('mReset').addEventListener('click', () => { muddleSet(Object.assign({}, MUDDLE_SITE)); request(); });
+$('mSave').addEventListener('click', saveMud);
+muddleSet(muddlePrefs());
 
 // ---------- boot ----------
 // The calibration page is served by the launcher only, so only offer it there.
@@ -2317,7 +2641,7 @@ if (!glOk || typeof THREE === 'undefined') {
   showLoading(true, typeof THREE === 'undefined' ? 'The 3D library didn\'t load. Check your connection and reload.' : 'This browser can\'t show the 3D view (WebGL 2 is off).');
 } else {
   initGL();
-  try { const t = localStorage.getItem('u1v-tab'); if (t && tabs.includes(t)) showTab(t); } catch (e) {}
+  try { const t = localStorage.getItem('u1v-tab'); if (t && tabs.includes(t) && t !== 'muddle') showTab(t); } catch (e) {}
   // ?file=<name> opens a G-code file from the launcher's "U1 jobs" folder (served at /jobs/<name>) in a tab;
   // the tabs this browser had open come back too
   const wanted = bootParams.get('file');
