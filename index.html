@@ -269,12 +269,11 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
       <span class="mark" aria-hidden="true">U1</span>
       <div>
         <h1>G-code Viewer</h1>
-        <p class="sub" id="fileLine">Example print · open your own .gcode to inspect it</p>
+        <p class="sub" id="fileLine">No file open</p>
       </div>
     </div>
     <div class="railbtns">
       <a class="btn" id="calLink" href="calibration" hidden>Calibration</a>
-      <button class="btn" id="sampleBtn" type="button">Load example</button>
       <button class="btn" id="muddleBtn" type="button" disabled title="Open your own G-code file to muddle it">Muddle</button>
       <button class="btn" id="sendBtn" type="button" disabled title="Open your own G-code file to send it">Send to printer</button>
       <label class="btn primary" for="fileInput">Open G-code</label>
@@ -344,7 +343,7 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
         <div class="legend" id="legend"></div>
         <div class="hud" id="hud" aria-live="polite"></div>
         <div class="banner" id="mudBanner" hidden>Muddled preview, not saved yet</div>
-        <div class="banner" id="sampleBanner">Example print made in your browser. Open your own file to inspect it.</div>
+        <div class="banner" id="sampleBanner" hidden>No file open. Click Open G-code, or drop a .gcode file here.</div>
         <div class="drop" id="drop" hidden>Drop the G-code file to open it</div>
         <div class="loading" id="loading" hidden>
           <div id="loadTitle">Reading file</div>
@@ -1454,10 +1453,10 @@ function buildScene() {
   resize();
 }
 function fitView(kind = 'iso') {
-  if (!D) return;
-  const usePb = D.pb[3] > D.pb[0];
-  const mn = usePb ? D.pb.slice(0, 3) : D.bmin, mx = usePb ? D.pb.slice(3) : D.bmax;
-  const ok = mx[0] > mn[0];
+  if (!camera) return;
+  const usePb = !!D && D.pb[3] > D.pb[0];
+  const mn = !D ? [0, 0, 0] : usePb ? D.pb.slice(0, 3) : D.bmin, mx = !D ? [0, 0, 0] : usePb ? D.pb.slice(3) : D.bmax;
+  const ok = !!D && mx[0] > mn[0];
   const cx = ok ? (mn[0] + mx[0]) / 2 : 135.5, cy = ok ? (mn[1] + mx[1]) / 2 : 136, cz = ok ? (mn[2] + mx[2]) / 2 : 20;
   const r = ok ? Math.max(20, Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) / 2) : 150;
   const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05;
@@ -1693,7 +1692,7 @@ async function showCode(ci) {
   }
   const view = $('codeView'); view.innerHTML = html;
   const cur = view.querySelector('.cur'); if (cur) view.scrollTop = cur.offsetTop - view.clientHeight / 2 + 10;
-  $('codeNote').textContent = `Showing the line behind the highlighted move${isSample ? ' in the example file' : ''}. Short extrusion segments along a curve are merged for drawing, so the slider can step over several lines.`;
+  $('codeNote').textContent = `Showing the line behind the highlighted move. Short extrusion segments along a curve are merged for drawing, so the slider can step over several lines.`;
 }
 
 // ---------- checks ----------
@@ -1940,7 +1939,7 @@ function showLoading(on, title) { $('loading').hidden = !on; if (title) $('loadT
 // ?file=<name>&send=1 (from the calibration page's Send to printer button): open the send dialog once the file is in
 const bootParams = new URLSearchParams(location.search);
 let pendingSend = bootParams.get('send') === '1' ? bootParams.get('file') : null;
-const SAMPLE_NAME = 'example-two-colour-vase.gcode', DOCS_KEY = 'u1v-docs', KEEP_PARSED = 4;
+const DOCS_KEY = 'u1v-docs', KEEP_PARSED = 4;
 const docs = []; let cur = null, docSeq = 1;
 const idb = (() => {
   let db;
@@ -1982,14 +1981,14 @@ function parse(doc) {
     }
   };
   w.onerror = (e) => fail(`The reader stopped: ${e.message || 'unknown error'}`);
-  if (doc.kind === 'sample') w.postMessage({ text: doc.text }); else w.postMessage({ file: doc.blob });
+  w.postMessage({ file: doc.blob });
   if (doc === cur) showProgress(doc);
   renderDocTabs();
 }
 function showProgress(doc) {
-  $('fileLine').textContent = doc.kind === 'sample' ? 'Example print' : doc.name;
+  $('fileLine').textContent = doc.name;
   if (doc.err) { showLoading(true); $('loadTitle').innerHTML = `<span class="err">${esc(doc.err)}</span>`; $('progText').textContent = ''; $('progBar').style.width = '0%'; return; }
-  showLoading(true, doc.kind === 'sample' ? 'Building the example print' : doc.blob ? `Reading ${doc.name}` : `Fetching ${doc.name}`);
+  showLoading(true, doc.blob ? `Reading ${doc.name}` : `Fetching ${doc.name}`);
   const m = doc.prog;
   $('progBar').style.width = m ? (100 * m.done / m.total).toFixed(1) + '%' : '0%';
   $('progText').textContent = m ? `${fmtBytes(m.done)} of ${fmtBytes(m.total)} · ${fmtInt(m.segs)} moves` : '';
@@ -2009,7 +2008,8 @@ function viewNow() {
 }
 // put a parsed tab on screen, as it was left
 function display(doc) {
-  D = doc.D; srcBlob = doc.blob; isSample = doc.kind === 'sample'; doc.used = performance.now();
+  D = doc.D; srcBlob = doc.blob; isSample = false; doc.used = performance.now();
+  if (nozzle) nozzle.visible = true;
   buildScene();
   const v = doc.view;
   if (v && v.toolOn) { toolOn.set(v.toolOn.slice(0, 32)); typeOn.set(v.typeOn.slice(0, 24)); }
@@ -2041,7 +2041,6 @@ function ensure(doc) {
   if (doc.D || doc.worker || doc.err || doc.fetching) return;
   if (doc.blob) parse(doc);
   else if (doc.kind === 'jobs') fetchJob(doc);
-  else if (doc.kind === 'sample') { doc.text = makeSample(); doc.blob = new Blob([doc.text]); parse(doc); }
 }
 function activate(doc) {
   stopPreview(false);
@@ -2054,8 +2053,6 @@ function activate(doc) {
   renderDocTabs(); saveDocs();
 }
 function addDoc(o) {
-  // an example nobody asked for makes way for the first real file
-  if (o.kind !== 'sample' && docs.length === 1 && docs[0].kind === 'sample' && !docs[0].asked) closeDoc(docs[0], true);
   const doc = Object.assign({ id: docSeq++, D: null, view: null, err: '', blob: null, sig: '' }, o);
   docs.push(doc);
   return doc;
@@ -2065,15 +2062,30 @@ function closeDoc(doc, quiet) {
   if (doc.worker) doc.worker.terminate();
   docs.splice(i, 1);
   if (doc.kind === 'local') idb.del(doc.id);
-  if (doc === cur) { cur = null; if (!quiet) { const next = docs[i] || docs[i - 1]; if (next) activate(next); else openSample(false); } }
+  if (doc === cur) { cur = null; if (!quiet) { const next = docs[i] || docs[i - 1]; if (next) activate(next); else showEmpty(); } }
   if (!quiet) { renderDocTabs(); saveDocs(); }
 }
 function flash(doc) { doc.fresh = true; renderDocTabs(); clearTimeout(doc.freshT); doc.freshT = setTimeout(() => { doc.fresh = false; renderDocTabs(); }, 1800); }
-function openSample(asked) {
-  let doc = docs.find(d => d.kind === 'sample');
-  if (!doc) doc = addDoc({ kind: 'sample', name: SAMPLE_NAME });
-  if (asked) doc.asked = true;
-  activate(doc);
+// no tabs open: an empty plate
+function showEmpty() {
+  stopPreview(false); setPlaying(false);
+  cur = null; D = null; srcBlob = null; isSample = true;
+  [pathMesh, swapPts, collPts].forEach(o => { if (o) { scene.remove(o); o.geometry.dispose(); } });
+  pathMesh = swapPts = collPts = null;
+  if (nozzle) nozzle.visible = false;
+  if (dockGroup) dockGroup.children.forEach(g => { const c = new THREE.Color('#5b5f66'); g.userData.box.material.color = c; g.userData.edge.material.color = c; });
+  fitView('iso');
+  $('fileLine').textContent = 'No file open';
+  $('sampleBanner').hidden = false;
+  $('sendBtn').disabled = true; $('sendBtn').title = 'Open a G-code file to send it';
+  $('muddleBtn').disabled = true; $('muddleBtn').title = 'Open a G-code file to muddle it';
+  $('legend').innerHTML = ''; $('hud').innerHTML = ''; $('layerRead').textContent = '';
+  [lmin, lmax, mv].forEach(el => { el.max = '0'; el.value = '0'; });
+  const hg = hist.getContext('2d'); hg.clearRect(0, 0, hist.width, hist.height);
+  $('p-summary').innerHTML = '<p class="note">No file open. Click <b>Open G-code</b>, or drop a .gcode file on the page.</p>';
+  $('p-checks').innerHTML = ''; $('p-tools').innerHTML = ''; $('checkCount').textContent = '0'; $('checkCount').className = 'count';
+  $('codeView').innerHTML = ''; $('codeNote').textContent = ''; $('cmdTable').innerHTML = '';
+  showLoading(false); renderDocTabs(); mudUI(); saveDocs(); needsRender = true;
 }
 // a file from disk (Open G-code or drag and drop); the same file name again updates its tab
 function openLocal(file) {
@@ -2124,7 +2136,7 @@ async function fetchJob(doc, isNew) {
 function renderDocTabs() {
   const el = $('dtList');
   el.innerHTML = docs.map(d => {
-    const busy = d.worker || d.fetching, label = d.kind === 'sample' ? 'Example' : d.name.replace(/\.(gcode|gco|g)$/i, '');
+    const busy = d.worker || d.fetching, label = d.name.replace(/\.(gcode|gco|g)$/i, '');
     const where = d.kind === 'jobs' ? ' · U1 jobs folder' : d.kind === 'local' ? ' · opened from this computer' : '';
     return `<div class="dt${d === cur ? ' on' : ''}${d.fresh ? ' fresh' : ''}">`
       + `<button type="button" class="nm" role="tab" data-doc="${d.id}" aria-selected="${d === cur}" title="${esc(d.name + where)}">${esc(label)}${busy ? '<span class="st"> · reading</span>' : d.err ? '<span class="st bad"> · didn\'t open</span>' : ''}</button>`
@@ -2151,7 +2163,7 @@ async function restoreDocs() {
   try { saved = JSON.parse(localStorage.getItem(DOCS_KEY) || 'null'); } catch (e) {}
   if (!saved || !Array.isArray(saved.docs)) return null;
   for (const s of saved.docs) {
-    if (!s || !s.name || !['jobs', 'local', 'sample'].includes(s.kind)) continue;
+    if (!s || !s.name || !['jobs', 'local'].includes(s.kind)) continue;
     const o = { id: s.id, kind: s.kind, name: s.name, view: s.view || null, asked: !!s.asked, sig: s.sig || '', D: null, err: '', blob: null };
     if (s.kind === 'local') { o.blob = await idb.get(s.id); if (!o.blob) continue; }
     docs.push(o);
@@ -2186,7 +2198,6 @@ function connectLive() {
 
 // ---------- file input & drag-and-drop ----------
 $('fileInput').addEventListener('change', (e) => { Array.from(e.target.files || []).forEach(openLocal); e.target.value = ''; });
-$('sampleBtn').addEventListener('click', () => openSample(true));
 let dragDepth = 0;
 window.addEventListener('dragenter', (e) => { if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) { dragDepth++; $('drop').hidden = false; e.preventDefault(); } });
 window.addEventListener('dragover', (e) => { e.preventDefault(); });
@@ -2466,76 +2477,6 @@ const reTheme = () => { drawHist(); drawLayerChart(); };
 try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', reTheme); } catch (e) {}
 new MutationObserver(reTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-// ---------- example print ----------
-function makeSample() {
-  const L = [], p = (s) => L.push(s);
-  const FA = Math.PI * 0.875 * 0.875, cx = 135, cy = 130, R = 24, H = 0.2, first = 0.25, NL = 90, w = 0.45;
-  let e = 0;
-  const E = (len, h) => (len * w * h / FA);
-  p('; HEADER_BLOCK_START'); p('; generated by U1 G-code Viewer example generator on 2026-11-06 at 12:00:00'); p(`; total layer number: ${NL}`); p('; max_z_height: ' + (first + (NL - 1) * H).toFixed(2)); p('; HEADER_BLOCK_END'); p('');
-  p('; EXECUTABLE_BLOCK_START'); p(';TYPE:Custom'); p('PRINT_START'); p(`SET_PRINT_STATS_INFO TOTAL_LAYER=${NL} CURRENT_LAYER=0`); p('M140 S60'); p('M104 T0 S140'); p('M204 S10000');
-  p('G28 X Y'); p('T0'); p('G90'); p('SM_PRINT_CHECK_SWITCH_EXTRUDER'); p('G28 Z'); p('M190 S60');
-  p('BED_MESH_CALIBRATE PROBE_COUNT=11,11'); p('EXCLUDE_OBJECT_DEFINE NAME=Twist_vase CENTER=135,130 POLYGON=[[111,106],[159,106],[159,154],[111,154],[111,106]]');
-  p('G90'); p('G1 Z1.5'); p('G0 X85 Y1 Z2 F18000'); p('M109 S220'); p('G1 Z0.2'); p('M83'); p('G1 X185 E15 F360'); p('G1 Z1.5'); p('G90'); p('M106 S0');
-  let tool = 0, used = { 0: true };
-  const tower = (z, h, t) => {
-    p('; WIPE_TOWER_START'); p(';TYPE:Prime tower'); p(`;WIDTH:${w}`);
-    const x0 = 20, y0 = 222, s = 26; p(`G1 X${x0} Y${y0} F30000`); p(`G1 Z${z.toFixed(3)} F600`);
-    const ring = [[x0, y0], [x0 + s, y0], [x0 + s, y0 + s], [x0, y0 + s], [x0, y0]];
-    for (let r = 0; r < 3; r++) { const o = r * 0.45; const rr = [[x0 + o, y0 + o], [x0 + s - o, y0 + o], [x0 + s - o, y0 + s - o], [x0 + o, y0 + s - o], [x0 + o, y0 + o]];
-      p(`G1 X${rr[0][0].toFixed(3)} Y${rr[0][1].toFixed(3)} F12000`); for (let k = 1; k < rr.length; k++) p(`G1 X${rr[k][0].toFixed(3)} Y${rr[k][1].toFixed(3)} E${E(s - 2 * o, h).toFixed(5)} F4800`); }
-    for (let k = 0; k < 8; k++) { const y = y0 + 3 + k * 2.6; p(`G1 X${(x0 + 2).toFixed(3)} Y${y.toFixed(3)} F12000`); p(`G1 X${(x0 + s - 2).toFixed(3)} Y${y.toFixed(3)} E${E(s - 4, h).toFixed(5)} F6000`); }
-    p('G1 E-1.5 F1800'); p('; WIPE_TOWER_END');
-  };
-  const change = (t, layer, z, h) => {
-    p(`M104 S70 T${tool}`);
-    p(`; Change Tool${tool} -> Tool${t} (layer ${layer})`); p('G1 E-10 F1800'); p('G91'); p('G1 Z1.5 F1800'); p('G90'); p('G1 F21000'); p(`; ${layer}`); p(`M109 S220 T${t}`); p('M400'); p(`T${t}`);
-    if (!used[t]) { p(`SM_PRINT_PREEXTRUDE_FILAMENT INDEX=${t}`); used[t] = true; }
-    p('G90'); tool = t; p('G1 E10 F1800');
-    tower(z, h, t);
-  };
-  for (let k = 0; k < NL; k++) {
-    const z = first + k * H, h = k === 0 ? first : H;
-    p(';LAYER_CHANGE'); p(`;Z:${z.toFixed(3)}`); p(`;HEIGHT:${h.toFixed(3)}`); p(`G1 Z${z.toFixed(3)} F600`); p(';AFTER_LAYER_CHANGE'); p(`SET_PRINT_STATS_INFO TOTAL_LAYER=${NL} CURRENT_LAYER=${k + 1}`);
-    if (k === 1) p('M106 S255');
-    p('EXCLUDE_OBJECT_START NAME=Twist_vase');
-    const rz = R * (0.82 + 0.18 * Math.cos(z / 18 * Math.PI)), lob = 0.08;
-    const pt = (a, r) => { const rr = r * (1 + lob * Math.cos(6 * a)); return [cx + rr * Math.cos(a), cy + rr * Math.sin(a)]; };
-    const stripe = (a) => ((Math.floor((a / (2 * Math.PI)) * 12 + z * 0.09) % 2) + 2) % 2;
-    const order = k % 2 === 0 ? [tool, 1 - tool] : [tool, 1 - tool];
-    for (const t of order) {
-      if (t !== tool) change(t, k, z, h);
-      else if (k > 0) p(`M104 S220 T${1 - t} ; preheat the next head`);
-      if (k < 3 && t === 0) {
-        p(';TYPE:Bottom surface'); p(`;WIDTH:${w}`);
-        for (let yy = -rz * 0.86; yy <= rz * 0.86; yy += 0.45) { const half = Math.sqrt(Math.max(0, (rz * 0.88) ** 2 - yy * yy)); const dir = Math.round(yy / 0.45) % 2 === 0; const xa = cx - half, xb = cx + half; p(`G1 X${(dir ? xa : xb).toFixed(3)} Y${(cy + yy).toFixed(3)} F12000`); p(`G1 X${(dir ? xb : xa).toFixed(3)} Y${(cy + yy).toFixed(3)} E${E(2 * half, h).toFixed(5)} F${k === 0 ? 3000 : 9000}`); }
-      }
-      if (t === 0) {
-        p(';TYPE:Inner wall'); p(`;WIDTH:${w}`);
-        const N = 180; let prev = pt(0, rz - 0.45); p(`G1 X${prev[0].toFixed(3)} Y${prev[1].toFixed(3)} F15000`);
-        for (let j = 1; j <= N; j++) { const q = pt(j / N * 2 * Math.PI, rz - 0.45); p(`G1 X${q[0].toFixed(3)} Y${q[1].toFixed(3)} E${E(Math.hypot(q[0] - prev[0], q[1] - prev[1]), h).toFixed(5)} F${k === 0 ? 2400 : 9000}`); prev = q; }
-      }
-      p(';TYPE:Outer wall'); p(`;WIDTH:${w}`);
-      const N = 240; let on = false, prev = null;
-      for (let j = 0; j <= N; j++) {
-        const a = j / N * 2 * Math.PI, q = pt(a, rz), mine = stripe(a) === t;
-        if (mine && !on) { p(`G1 X${q[0].toFixed(3)} Y${q[1].toFixed(3)} F15000`); on = true; prev = q; continue; }
-        if (mine && on) { p(`G1 X${q[0].toFixed(3)} Y${q[1].toFixed(3)} E${E(Math.hypot(q[0] - prev[0], q[1] - prev[1]), h).toFixed(5)} F${k === 0 ? 2400 : 6000}`); prev = q; }
-        if (!mine && on) { on = false; p(';WIPE_START'); p('G1 E-0.8 F1800'); p(';WIPE_END'); }
-      }
-    }
-    p('EXCLUDE_OBJECT_END NAME=Twist_vase');
-  }
-  p(';TYPE:Custom'); p('PRINT_END'); p('TIMELAPSE_STOP'); p('; EXECUTABLE_BLOCK_END'); p('');
-  p('; CONFIG_BLOCK_START');
-  p('; enable_prime_tower = 1'); p('; extruder_colour = #F1EEE6;#2F6DA8'); p('; filament_colour = #F1EEE6;#2F6DA8'); p('; filament_density = 1.24,1.24');
-  p('; filament_max_volumetric_speed = 15,15'); p('; filament_retract_length_toolchange = 10,10'); p('; filament_settings_id = "Example PLA White";"Example PLA Blue"'); p('; filament_type = PLA;PLA');
-  p('; machine_tool_change_time = 5'); p('; nozzle_temperature = 220,220'); p('; prime_tower_brim_width = 5'); p('; prime_volume = 15');
-  p('; print_settings_id = Example 0.20 mm'); p('; printable_area = 0.5x1,270.5x1,270.5x271,0.5x271'); p('; printable_height = 270.05'); p('; printer_model = Snapmaker U1'); p('; printer_settings_id = Snapmaker U1 (0.4 nozzle)');
-  p('; textured_plate_temp_initial_layer = 60,60'); p('; wipe_tower_no_sparse_layers = 0');
-  p('; CONFIG_BLOCK_END');
-  return L.join('\n');
-}
 
 // ---------- muddle: a live preview in the page, saved through the launcher ----------
 // The muddler runs in the page (#muddle-src, a port of launcher/muddle.py that writes the same file byte for
@@ -2754,7 +2695,7 @@ if (!glOk || typeof THREE === 'undefined') {
   restoreDocs().then((last) => {
     if (wanted) openJob(wanted, '');
     else if (last) activate(last);
-    else openSample(false);
+    else showEmpty();
     connectLive();
     if (location.search) history.replaceState(null, '', location.pathname);  // a reload brings back the tabs, not the same file again
   });

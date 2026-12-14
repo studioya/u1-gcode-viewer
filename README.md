@@ -4,7 +4,7 @@ A 3D G-code viewer and pre-print checker for the **Snapmaker U1** tool changer. 
 
 ## Using it
 
-Open `index.html` in a recent desktop browser (Chrome, Edge, Firefox or Safari with WebGL 2). To send prints to the printer, open it from `localhost` instead (see [Sending a print to the printer](#sending-a-print-to-the-printer)). Drop a `.gcode` file on the page or use **Open G-code**. An example two-colour print loads on start.
+Open `index.html` in a recent desktop browser (Chrome, Edge, Firefox or Safari with WebGL 2). To send prints to the printer, open it from `localhost` instead (see [Sending a print to the printer](#sending-a-print-to-the-printer)). Drop a `.gcode` file on the page or use **Open G-code**. With no file open, it shows the empty build plate. Close a tab with its ×; closing the last one leaves the empty plate.
 
 The page loads three.js from jsDelivr and its fonts from Google Fonts, so it needs an internet connection the first time.
 
