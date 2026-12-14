@@ -102,6 +102,9 @@ def _filament_preset(fil):
     f["filament_flow_ratio"] = one(fil["flow_ratio"])
     f["filament_max_volumetric_speed"] = one(fil["max_volumetric"])
     f["filament_retraction_length"] = one(fil["retraction_length"])
+    # Print with the calibrated pressure advance instead of the U1's own measurement (which OrcaPrint takes out).
+    f["enable_pressure_advance"] = one(1)
+    f["pressure_advance"] = one(fil["pressure_advance"])
     bed = int(fil["bed_temp"])
     for key in ("textured_plate_temp", "textured_plate_temp_initial_layer", "hot_plate_temp",
                 "hot_plate_temp_initial_layer", "cool_plate_temp", "cool_plate_temp_initial_layer",
@@ -447,6 +450,8 @@ class OrcaPrint:
     """A sliced print, shaped like gcode.Gcode where the suite reads it."""
 
     def __init__(self, text, notes, heads, bbox, max_z):
+        # The U1's own pressure advance measurement would replace the calibrated value the filament preset sets.
+        text = re.sub(r"^SM_PRINT_FLOW_CALIBRATE\b[^\n]*\n", "", text, flags=re.M)
         self._text, self.notes = text, notes
         self.layers = len(re.findall(r"^;LAYER_CHANGE", text, re.M))
         self.swaps = len(re.findall(r"^; Change Tool", text, re.M))

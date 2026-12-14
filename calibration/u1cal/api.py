@@ -42,16 +42,16 @@ def _ctx(t, fil, head):
     heads = store.heads()
     ctx = {"head": head, "mat": material(fil.get("material")) if fil else None}
     if fil:
-        eff = store.effective(fil)
+        eff = store.effective(fil, head)
         ctx.update(fil=eff, known=store.known(fil), peers=store.peers(fil), bed=eff["bed_temp"])
     # every head's filament, for prints sliced by Snapmaker Orca (it wants a filament in each slot)
-    ctx["slot_fils"] = [store.effective(store.filament(heads[str(h)])) if heads.get(str(h)) else None
+    ctx["slot_fils"] = [store.effective(store.filament(heads[str(h)]), h) if heads.get(str(h)) else None
                         for h in range(1, 5)]
     if t["scope"] == "printer":
         hf = {}
         for h, fid in heads.items():
             if fid:
-                hf[int(h)] = store.effective(_fil(fid))
+                hf[int(h)] = store.effective(_fil(fid), int(h))
         ctx["heads_fil"] = hf
     return ctx
 

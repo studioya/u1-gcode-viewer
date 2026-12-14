@@ -126,6 +126,9 @@ def compose(job, objects, heads_fil, bed_temp, chamber, notes):
     master.first_head = objects[0].head_start
     master.head = objects[0].head_start
     top = 0.0
+    for sub in objects:
+        if hasattr(sub, "finish"):
+            sub.finish()
     for k, sub in enumerate(objects):
         first_xy = next((ln for ln in sub.body if ln.startswith("G1 X")), None)
         xy = " ".join(t for t in first_xy.split() if t[0] in "XY") if first_xy else None

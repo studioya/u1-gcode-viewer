@@ -111,7 +111,58 @@ def temp_gen_retired(p, ctx):
     return g
 
 
+# ---------------------------------------------------------------- shared shapes
+def circle_pts(cx, cy, r, seg=0.8):
+    """A circle as a closed polyline (the first point is not repeated)."""
+    n = max(12, int(2 * math.pi * r / seg))
+    return [(cx + r * math.cos(2 * math.pi * i / n), cy + r * math.sin(2 * math.pi * i / n)) for i in range(n)]
+
+
+def spiral_pts(cx, cy, r_out, pitch, outward=True, seg=0.8):
+    """An Archimedean spiral from the centre to r_out, one line width (pitch) between turns."""
+    r0 = pitch / 2
+    turns = (r_out - r0) / pitch
+    th_end = turns * 2 * math.pi
+    pts, th = [], 0.0
+    while th < th_end:
+        r = r0 + pitch * th / (2 * math.pi)
+        pts.append((cx + r * math.cos(th), cy + r * math.sin(th)))
+        th += seg / max(r, pitch)
+    pts.append((cx + r_out * math.cos(th_end), cy + r_out * math.sin(th_end)))
+    return pts if outward else pts[::-1]
+
+
+def round_walls(g, cx, cy, r, n, lw, lh, speed_outer, speed_inner):
+    """n circular perimeters inside radius r, inner first, outer last."""
+    for i in reversed(range(n)):
+        g.kind("Outer wall" if i == 0 else "Inner wall", lw)
+        g.path(circle_pts(cx, cy, r - lw / 2 - i * lw), lw, lh, speed_outer if i == 0 else speed_inner, closed=True)
+
+
+def chords(g, cx, cy, r, lw, lh, speed, spacing, along_x=True):
+    """Straight lines across a disc of radius r, `spacing` apart, back and forth (sparse or solid infill)."""
+    n = int(2 * r / spacing)
+    first = True
+    for k in range(n + 1):
+        u = -r + (k + 0.5) * (2 * r / (n + 1))
+        half = math.sqrt(max(0.0, r * r - u * u))
+        if half < 1.0:
+            continue
+        a, b = (-half, half) if k % 2 == 0 else (half, -half)
+        p, q = ((cx + a, cy + u), (cx + b, cy + u)) if along_x else ((cx + u, cy + a), (cx + u, cy + b))
+        if first:
+            g.travel(*p)
+            first = False
+        else:  # join to the last line along the edge, as a slicer's rectilinear infill does
+            g.extrude(*p, lw, lh, speed)
+        g.extrude(*q, lw, lh, speed)
+
+
 # ---------------------------------------------------------------- flow ratio
+# Round pads built like a real part (research: Ellis' extrusion multiplier guide, Orca's YOLO test): two solid bottom
+# layers, sparse infill, then five top layers. The sparse middle keeps first-layer squish from reaching the top, and
+# the top is one Archimedean spiral (no turn-arounds, so pressure advance can't fake a flow error): a gap between two
+# turns of the spiral is under-extrusion, a raised ridge over-extrusion.
 def flow_options(p):
     flows = seq(p["start"], p["end"], p["step"])
     cols = 3
@@ -125,98 +176,142 @@ def flow_options(p):
 def flow_suggest(fil, ctx):
     a, b, step = ctx["mat"]["ranges"]["flow"]
     c = ctx["known"].get("flow_ratio") or ctx["peers"].get("flow_ratio")
-    if c:
-        a, b = round(c - 0.08, 2), round(c + 0.08, 2)
-    return {"start": a, "end": b, "step": step}
+    if c:  # second pass: a narrower range around it, in finer steps
+        a, b, step = round(c - 0.04, 3), round(c + 0.04, 3), 0.01
+    return {"start": a, "end": b, "step": step, "design": "spiral"}
 
 
 def flow_gen(p, ctx):
     X0, Y0 = ctx.get("center", (CX, CY))
     fil, head = ctx["fil"], ctx["head"]
     flows = seq(p["start"], p["end"], p["step"])
+    lw, lh, dia, pitch, cols = 0.45, 0.2, 22.0, 26.0, 3
+    bottom, sparse, top = 2, 3, 5
     g = Gcode(f"Flow ratio {flows[0]:g}-{flows[-1]:g}, {fil['name']}, head {head}", {head: fil},
-              [f"Pads left to right, back row first: {', '.join(f'{v:g}' for v in flows)}.",
-               "The first pad has a small tab beside its back-left corner.",
-               "Pick the pad whose top is smooth and closed, with no ridges between lines."],
+              [f"Round pads left to right, back row first: {', '.join(f'{v:g}' for v in flows)}.",
+               "The first pad has a small tab beside its back-left edge.",
+               f"Each pad: {bottom} solid layers, {sparse} of sparse infill, {top} top layers; the top is one spiral, printed "
+               f"with {fil['name']}'s calibrated temperature and pressure advance.",
+               "Look at the middle of each top in light from the side, and run a fingernail over it. Pick the pad where the "
+               "spiral's turns just touch: no gaps between them and no raised ridges. Between two, take the higher.",
+               "If the best pad is the first or the last, the right value is past the range: run it again shifted."],
               bed_temp=ctx["bed"], chamber=fil["chamber"])
-    lw, lh, size, pitch, cols = 0.45, 0.2, 18.0, 22.0, 3
     rows = math.ceil(len(flows) / cols)
-    for k in range(6):
-        z = round((k + 1) * lh, 3)
-        g.layer(z, lh)
+    r = dia / 2
+    n = bottom + sparse + top
+    for k in range(n):
+        g.layer(round((k + 1) * lh, 3), lh)
         if k == 0:
             g.temp(fil["first_layer_temp"], wait=False)
         if k == 1:
             g.temp(fil["nozzle_temp"], wait=False)
             g.fan(fil["fan"])
-        sp = 25 if k == 0 else 50
+        last = k == n - 1
         for i, fl in enumerate(flows):
-            r, c = divmod(i, cols)
+            rr, c = divmod(i, cols)
             cx = X0 + (c - (cols - 1) / 2) * pitch
-            cy = Y0 + ((rows - 1) / 2 - r) * pitch
+            cy = Y0 + ((rows - 1) / 2 - rr) * pitch
             g.flow = fl
-            walls(g, cx, cy, size, size, 2, lw, lh, sp)
-            solid_fill(g, cx, cy, size, size, lw, lh, sp if k < 5 else 35, along_x=k % 2 == 0, inset=2 * lw)
+            round_walls(g, cx, cy, r, 2, lw, lh, g.speed("Outer wall"), g.speed("Inner wall"))
+            inner = r - 2 * lw + lw * 0.15  # the fill overlaps the inner wall by 15% of a line, as Orca does
+            if bottom <= k < bottom + sparse:
+                g.kind("Sparse infill", lw)
+                chords(g, cx, cy, inner - lw / 2, lw, lh, g.speed("Sparse infill"), spacing=lw / 0.2, along_x=k % 2 == 0)
+            else:
+                name = "Top surface" if last else "Solid infill"
+                g.kind(name, lw)
+                pts = spiral_pts(cx, cy, inner - lw / 2, lw, outward=k % 2 == 0)
+                g.path(pts, lw, lh, g.speed(name))
             if i == 0 and k < 3:
                 g.kind("Outer wall", lw)
-                g.path(rect(cx - size / 2 - 2.5, cy + size / 2 - 1.5, 3, 3), lw, lh, sp, closed=True)
-        g.flow = 1.0
+                g.path(rect(cx - r - 2.5, cy + r - 1.5, 3, 3), lw, lh, g.speed("Outer wall"), closed=True)
+        g.flow = None
     return g
 
 
 # ---------------------------------------------------------------- pressure advance
+# The pattern method (Ellis' Print Tuning Guide, OrcaSlicer's PA Pattern): nested 90° corners, one per value, printed
+# four layers tall at the U1 profile's outer-wall speed and acceleration. The corner tip shows pressure advance
+# far better than a single first-layer line, which the textured plate and first-layer squish disturb.
+PA_ARM, PA_WALLS, PA_GAP, PA_LAYERS = 18.0, 3, 1.6, 4
+
+
 def pa_options(p):
     vals = seq(p["start"], p["end"], p["step"])
-    return [{"value": v, "label": f"Line {i + 1} from the front: {v:g}"} for i, v in enumerate(vals)]
+    if p.get("design") != "pattern":  # a print of the first, retired line test
+        return [{"value": v, "label": f"Line {i + 1} from the front: {v:g}"} for i, v in enumerate(vals)]
+    return [{"value": v, "label": f"Corner {i + 1} from the left: {v:g}"} for i, v in enumerate(vals)]
 
 
 def pa_suggest(fil, ctx):
     a, b, step = ctx["mat"]["ranges"]["pa"]
     c = ctx["known"].get("pressure_advance")
-    if c is not None:
-        a, b = around(c, 0.03, 0.0025, lo=0)
-        step = 0.0025
-    return {"start": a, "end": b, "step": step, "fast_speed": 120}
+    if c is not None:  # second pass: +-0.02 around it in 0.002 steps (Ellis: refine in 0.001-0.002)
+        a, b = around(c, 0.02, 0.002, lo=0)
+        step = 0.002
+    return {"start": a, "end": b, "step": step, "design": "pattern"}
+
+
+def pa_footprint(n, lw=0.45):
+    pitch = PA_WALLS * lw * math.sqrt(2) + PA_GAP
+    return n * pitch + PA_ARM * math.sqrt(0.5), 2 * PA_ARM * math.sqrt(0.5)
 
 
 def pa_gen(p, ctx):
     X0, Y0 = ctx.get("center", (CX, CY))
     fil, head = dict(ctx["fil"]), ctx["head"]
     vals = seq(p["start"], p["end"], p["step"])
-    lw, lh = 0.5, 0.2
-    fast = min(p["fast_speed"], fil["max_volumetric"] / (lw * lh))
+    lw, lh = 0.45, 0.2
+    s45 = math.sqrt(0.5)
+    step_x = lw * math.sqrt(2)               # one line width square to a 45° arm
+    pitch = PA_WALLS * step_x + PA_GAP
+    w, h = pa_footprint(len(vals), lw)
+    x0, y_mid = X0 - w / 2, Y0
     g = Gcode(f"Pressure advance {vals[0]:g}-{vals[-1]:g}, {fil['name']}, head {head}", {head: fil},
-              [f"Lines from the front: {', '.join(f'{v:g}' for v in vals)}.",
-               "Every fifth line has a tab on its left end, for counting.",
-               f"Each line runs slow, then fast ({fast:.0f}mm/s), then slow. The U1's own flow calibration "
-               "runs first, then each line sets its own value with SET_PRESSURE_ADVANCE.",
-               "Pick the line with the most even width where the speed changes: no bulge and no gap."],
+              [f"Corners from the left: {', '.join(f'{v:g}' for v in vals)}.",
+               "A tick above every fifth corner, for counting (corners 1, 6, 11 ...).",
+               f"Each corner is {PA_WALLS} lines wide and {PA_LAYERS} layers tall, printed at the U1 profile's outer-wall "
+               "speed and acceleration (5000) with its own SET_PRESSURE_ADVANCE. The U1's automatic measurement is "
+               "left out so it can't replace these values.",
+               "Look at the tips from above and the side. Too low: the tip bulges and the arms thin after it. Too high: "
+               "the tip is rounded or gappy and the arms bulge after it. Pick the sharpest tip with even arms.",
+               "If the best corner is the first or the last, run it again shifted."],
               bed_temp=ctx["bed"], chamber=fil["chamber"], defect_detection=False)
-    g.layer(lh, lh)
-    g.p("M204 S5000")
-    g.temp(fil["first_layer_temp"], wait=False)
-    slow_len, fast_len, pitch = 15.0, 35.0, 2.5
-    x0 = X0 - (slow_len * 2 + fast_len) / 2
-    y0 = Y0 - (len(vals) - 1) * pitch / 2
-    # an anchor frame primes the nozzle and holds the line ends
-    g.kind("Skirt", lw)
-    g.path(rect(X0, Y0, slow_len * 2 + fast_len + 10, (len(vals) - 1) * pitch + 10), lw, lh, 20, closed=True)
-    for i, v in enumerate(vals):
-        y = y0 + i * pitch
-        g.pressure_advance(v)
-        g.kind("Outer wall", lw)
-        g.travel(x0, y)
-        if i % 5 == 0:  # counting tab
-            g.extrude(x0 - 3, y, lw, lh, 20)
-            g.extrude(x0, y, lw, lh, 20)
-        g.extrude(x0 + slow_len, y, lw, lh, 20)
-        g.extrude(x0 + slow_len + fast_len, y, lw, lh, fast)
-        g.extrude(x0 + slow_len * 2 + fast_len, y, lw, lh, 20)
+    g.min_layer_time = 0  # the speed is the test: never slow it down
+    for k in range(PA_LAYERS):
+        g.layer(round((k + 1) * lh, 3), lh)
+        if k == 0:
+            g.temp(fil["first_layer_temp"], wait=False)
+        if k == 1:
+            g.temp(fil["nozzle_temp"], wait=False)
+            g.fan(fil["fan"])
+        sp = g.speed("Outer wall")
+        for i, v in enumerate(vals):
+            g.pressure_advance(v)
+            g.kind("Outer wall", lw)  # 5000 mm/s², the U1 profile's outer-wall acceleration (500 on the first layer)
+            for j in range(PA_WALLS):  # a serpentine: up an arm to the tip and down the other, then the next line
+                bx = x0 + i * pitch + j * step_x
+                tip = (bx + PA_ARM * s45, y_mid)
+                lo, hi = (bx, y_mid - PA_ARM * s45), (bx, y_mid + PA_ARM * s45)
+                a, b = (lo, hi) if j % 2 == 0 else (hi, lo)
+                if j == 0:
+                    g.travel(*a)
+                else:
+                    g.extrude(*a, lw, lh, sp)
+                g.extrude(*tip, lw, lh, sp)
+                g.extrude(*b, lw, lh, sp)
+            if i % 5 == 0 and k < 2:  # counting tick above the corner's upper arm
+                tx = x0 + i * pitch
+                g.travel(tx, y_mid + PA_ARM * s45 + 1.5)
+                g.extrude(tx, y_mid + PA_ARM * s45 + 4.0, lw, lh, min(sp, 50))
     g.pressure_advance(fil["pressure_advance"])
     return g
 
 
 # ---------------------------------------------------------------- retraction
+# Built to make it string (research: Orca's retraction test, Ellis' retraction guide): from no retraction at all, in
+# 0.1mm steps, about 10°C hotter than the calibrated temperature, with the U1 profile's wipe and z-hop, and three
+# crossings between the pillars on every layer. The shortest clean segment, plus one step, is the setting.
 def retract_options(p):
     vals = seq(p["start"], p["end"], p["step"])
     return [{"value": v, "label": f"Segment {i + 1} from the bottom: {v:g}mm"} for i, v in enumerate(vals)]
@@ -224,7 +319,7 @@ def retract_options(p):
 
 def retract_suggest(fil, ctx):
     a, b, step = ctx["mat"]["ranges"]["retraction"]
-    return {"start": a, "end": b, "step": step, "speed": fil["retraction_speed"], "segment_height": 4}
+    return {"start": a, "end": b, "step": step, "speed": fil["retraction_speed"], "segment_height": 2, "hotter": 10}
 
 
 def retract_gen(p, ctx):
@@ -232,12 +327,18 @@ def retract_gen(p, ctx):
     fil, head = dict(ctx["fil"]), ctx["head"]
     vals = seq(p["start"], p["end"], p["step"])
     fil["retraction_speed"] = p["speed"]
+    hot = fil["nozzle_temp"] + p.get("hotter", 0)
     g = Gcode(f"Retraction {vals[0]:g}-{vals[-1]:g}mm, {fil['name']}, head {head}", {head: fil},
-              [f"Segments from the bottom: {', '.join(f'{v:g}' for v in vals)} mm, at {p['speed']:g}mm/s.",
-               "Two pillars 50mm apart; the nozzle travels between them every layer.",
-               "Pick the shortest retraction with no strings and no blobs on the pillars."],
+              [f"Segments from the bottom: {', '.join(f'{v:g}' for v in vals)} mm, at {p['speed']:g}mm/s, "
+               f"{p['segment_height']:g}mm each.",
+               f"Printed at {hot:g}°C, {p.get('hotter', 0):g}°C hotter than {fil['name']}'s calibrated "
+               f"{fil['nozzle_temp']:g}°C, so it strings sooner than a real print. Wipe {fil.get('wipe', 0):g}mm and "
+               "z-hop as the U1 profile prints.",
+               "Two hollow pillars 50mm apart; the nozzle crosses between them three times every layer.",
+               "The bottom segment has no retraction and should string. Find the lowest segment with no strings and no "
+               "blobs, and pick the one above it, for margin."],
               bed_temp=ctx["bed"], chamber=fil["chamber"], defect_detection=False)
-    lw, lh = 0.45, 0.2
+    lw, lh, size = 0.45, 0.2, 10.0
     per = max(1, int(round(p["segment_height"] / lh)))
     for k in range(len(vals) * per):
         seg, within = divmod(k, per)
@@ -245,16 +346,21 @@ def retract_gen(p, ctx):
         if k == 0:
             g.temp(fil["first_layer_temp"], wait=False)
         if k == 1:
-            g.temp(fil["nozzle_temp"], wait=False)
+            g.temp(hot, wait=False)
             g.fan(fil["fan"])
         if within == 0:
             g.comment(f"segment {seg + 1}: retraction {vals[seg]:g}mm")
             fil["retraction_length"] = vals[seg]
-        sp = 20 if k == 0 else 40
-        order = (-25, 25) if k % 2 == 0 else (25, -25)
-        for dx in order:
-            walls(g, X0 + dx, Y0, 9, 9, 2, lw, lh, sp)
-            solid_fill(g, X0 + dx, Y0, 9, 9, lw, lh, sp, along_x=k % 2 == 0, inset=2 * lw)
+        A, B = (X0 - 25, Y0), (X0 + 25, Y0)
+        if k % 2:
+            A, B = B, A
+        solid = k < 3
+        for c, i in ((A, 1), (B, 1), (A, 0), (B, 0)):  # inner walls, then outer walls: three crossings
+            g.kind("Outer wall" if i == 0 else "Inner wall", lw)
+            g.path(rect(c[0], c[1], size - lw - 2 * i * lw, size - lw - 2 * i * lw), lw, lh,
+                   g.speed("Outer wall" if i == 0 else "Inner wall"), closed=True)
+            if solid and i == 0:
+                solid_fill(g, c[0], c[1], size, size, lw, lh, g.speed("Solid infill"), along_x=k % 2 == 0, inset=2 * lw)
     return g
 
 
@@ -347,26 +453,45 @@ def mvs_gen_retired(p, ctx):
 
 
 # ---------------------------------------------------------------- cooling and overhangs
+# One tower, the fan stepping up a band at a time (research: fan towers; a part fan takes 1-2s to change speed, so
+# switching it between small columns within a layer never reaches the set speed). Each band's back wall overhangs at
+# 40° for its lower half and 60° for its upper half, then steps back in. The filament's minimum layer time applies,
+# as in a real print, so the tower doesn't cool better than a part would.
+FAN_BASE = 1.0  # mm of plain tower under the first band
+
+
 def fan_options(p):
-    return [{"value": v, "label": f"Column {i + 1} from the left: fan {v:g}%"} for i, v in enumerate(p["fans"])]
+    fans = p["fans"]
+    if "band_height" not in p:  # a print of the first, retired side-by-side columns
+        return [{"value": v, "label": f"Column {i + 1} from the left: fan {v:g}%"} for i, v in enumerate(fans)]
+    bh = p["band_height"]
+    return [{"value": v, "label": f"Band {i + 1} from the bottom ({FAN_BASE + i * bh:g}-{FAN_BASE + (i + 1) * bh:g}mm): "
+                                  f"fan {v:g}%"} for i, v in enumerate(fans)]
 
 
 def fan_suggest(fil, ctx):
-    return {"fans": list(ctx["mat"]["ranges"]["fan"]), "height": 20}
+    return {"fans": list(ctx["mat"]["ranges"]["fan"]), "band_height": 5}
 
 
 def fan_gen(p, ctx):
     X0, Y0 = ctx.get("center", (CX, CY))
     fil, head = dict(ctx["fil"]), ctx["head"]
     fans = [float(v) for v in p["fans"]]
+    bh = p["band_height"]
     g = Gcode(f"Cooling {'/'.join(f'{v:g}' for v in fans)}%, {fil['name']}, head {head}", {head: fil},
-              [f"Columns left to right at fan {', '.join(f'{v:g}' for v in fans)}%.",
-               "Each column's back wall overhangs at 40° for the first half and 60° for the second.",
-               "Pick the lowest fan that keeps the 60° overhang clean; for ABS and ASA also check layer bonding "
-               "by trying to snap a column."],
+              [f"One tower; bands from the bottom at fan {', '.join(f'{v:g}' for v in fans)}%, {bh:g}mm each, over a "
+               f"{FAN_BASE:g}mm base.",
+               "The back wall of each band overhangs at 40° for its lower half and 60° for its upper half.",
+               f"{fil['name']}'s minimum layer time ({fil.get('min_layer_time', 0):g}s) applies, as in a real print.",
+               "Judge the upper part of each band (the fan takes a moment to change). Pick the lowest fan that keeps the "
+               "60° overhang clean. For ABS and ASA also snap the tower at each band: the fan that still holds is the "
+               "most you can use."],
               bed_temp=ctx["bed"], chamber=fil["chamber"])
-    lw, lh = 0.45, 0.2
-    n = int(round(p["height"] / lh))
+    lw, lh, wx, d0 = 0.45, 0.2, 20.0, 10.0
+    base = int(round(FAN_BASE / lh))
+    per = int(round(bh / lh))
+    n = base + per * len(fans)
+    t40, t60 = math.tan(math.radians(40)), math.tan(math.radians(60))
     for k in range(n):
         z = round((k + 1) * lh, 3)
         g.layer(z, lh)
@@ -374,18 +499,20 @@ def fan_gen(p, ctx):
             g.temp(fil["first_layer_temp"], wait=False)
         if k == 1:
             g.temp(fil["nozzle_temp"], wait=False)
-        half = n // 2
-        grow = (min(k, half) * lh * math.tan(math.radians(40))
-                + max(0, k - half) * lh * math.tan(math.radians(60)))
-        for i, v in enumerate(fans):
-            cx = X0 + (i - (len(fans) - 1) / 2) * 20
-            if k > 0:
-                g.fan(v)
-            d = 12 + grow
-            cy = Y0 - 6 + d / 2
-            walls(g, cx, cy, 14, d, 2, lw, lh, 20 if k == 0 else 40)
-            if k < 3:
-                solid_fill(g, cx, cy, 14, d, lw, lh, 30, along_x=k % 2 == 0, inset=2 * lw)
+            g.fan(fil["fan"])
+        grow = 0.0
+        if k >= base:
+            band, within = divmod(k - base, per)
+            if within == 0:
+                g.comment(f"band {band + 1}: fan {fans[band]:g}%")
+                g.fan(fans[band])
+            half = per // 2
+            grow = min(within, half) * lh * t40 + max(0, within - half) * lh * t60
+        d = d0 + grow
+        cy = Y0 - d0 / 2 + d / 2
+        walls(g, X0, cy, wx, d, 2, lw, lh, g.speed("Inner wall"), outer_speed=g.speed("Outer wall"))
+        if k < 3:
+            solid_fill(g, X0, cy, wx, d, lw, lh, g.speed("Solid infill"), along_x=k % 2 == 0, inset=2 * lw)
     return g
 
 
@@ -543,23 +670,27 @@ TESTS = [
      "sets": "nozzle_temp", "options": temp_options, "suggest": temp_suggest, "gen": temp_orca, "engine": "orca",
      "footprint": temp_footprint},
     {"id": "flow", "name": "Flow ratio", "scope": "filament", "order": 4,
-     "purpose": "Sets how much plastic comes out per mm, so tops close without ridges or gaps.",
-     "params": [num("start", "First pad", "", 0.01), num("end", "Last pad", "", 0.01), num("step", "Step", "", 0.005)],
+     "purpose": "Sets how much plastic comes out per mm, so tops close without ridges or gaps. Round pads with "
+                "sparse infill under a spiral top, so the first layer doesn't show through.",
+     "params": [num("start", "First pad", "", 0.005), num("end", "Last pad", "", 0.005), num("step", "Step", "", 0.005)],
      "result": [{"key": "pick", "label": "Best pad", "type": "pick"}],
      "sets": "flow_ratio", "options": flow_options, "suggest": flow_suggest, "gen": flow_gen},
     {"id": "pressure_advance", "name": "Pressure advance", "scope": "filament", "order": 3,
-     "purpose": "Evens out corners and speed changes. The U1 measures this on its own at every start; "
-                "this print checks its value and records the best one for this filament and head.",
-     "params": [num("start", "First line", "", 0.0025), num("end", "Last line", "", 0.0025),
-                num("step", "Step", "", 0.0025), num("fast_speed", "Fast speed", "mm/s", 10)],
-     "result": [{"key": "pick", "label": "Best line", "type": "pick"},
+     "purpose": "Evens out corners and speed changes. Nested corners, one per value, at real outer-wall speed. "
+                "The U1's own automatic measurement reads low for some filaments and would override the file, so "
+                "every calibration print leaves it out and sets this value instead.",
+     "params": [num("start", "First corner", "", 0.001), num("end", "Last corner", "", 0.001),
+                num("step", "Step", "", 0.001)],
+     "result": [{"key": "pick", "label": "Sharpest corner", "type": "pick"},
                 num("u1_k", "U1's own K value, if you saw it on the screen or in Fluidd's console", "", 0.001)],
      "sets": "pressure_advance", "options": pa_options, "suggest": pa_suggest, "gen": pa_gen},
     {"id": "retraction", "name": "Retraction", "scope": "filament", "order": 5,
-     "purpose": "Finds the shortest retraction that stops stringing. PETG needs this most.",
+     "purpose": "Finds the shortest retraction that stops stringing. Starts from none and prints hotter than usual, "
+                "so it strings where a real print might. PETG needs this most.",
      "params": [num("start", "Bottom segment", "mm", 0.1), num("end", "Top segment", "mm", 0.1),
                 num("step", "Step", "mm", 0.1), num("speed", "Retraction speed", "mm/s", 5),
-                num("segment_height", "Segment height", "mm", 1)],
+                num("segment_height", "Segment height", "mm", 1),
+                num("hotter", "Hotter than the calibrated temperature", "°C", 5)],
      "result": [{"key": "pick", "label": "Best segment", "type": "pick"}],
      "sets": "retraction_length", "options": retract_options, "suggest": retract_suggest, "gen": retract_gen},
     {"id": "max_flow", "name": "Max volumetric flow", "scope": "filament", "order": 2,
@@ -572,10 +703,11 @@ TESTS = [
      "sets": "max_volumetric", "options": mvs_options, "suggest": mvs_suggest, "gen": mvs_orca, "engine": "orca",
      "footprint": mvs_footprint, "apply_scale": 0.9},
     {"id": "cooling", "name": "Cooling and overhangs", "scope": "filament", "order": 6,
-     "purpose": "Picks the part-fan speed. PLA wants a lot; ABS and ASA want very little or they split.",
-     "params": [{"key": "fans", "label": "Fan per column", "unit": "%", "type": "list"},
-                num("height", "Height", "mm", 1)],
-     "result": [{"key": "pick", "label": "Best column", "type": "pick"}],
+     "purpose": "Picks the part-fan speed. One tower, the fan stepping up band by band. PLA wants a lot; ABS and "
+                "ASA want very little or they split.",
+     "params": [{"key": "fans", "label": "Fan per band, from the bottom", "unit": "%", "type": "list"},
+                num("band_height", "Band height", "mm", 1)],
+     "result": [{"key": "pick", "label": "Best band", "type": "pick"}],
      "sets": "fan", "options": fan_options, "suggest": fan_suggest, "gen": fan_gen},
     {"id": "dimensions", "name": "Shrink and skew frame", "scope": "filament", "order": 7,
      "purpose": "Measures how much the part shrinks as it cools (most of all ABS and ASA) and whether the "

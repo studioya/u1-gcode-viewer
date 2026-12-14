@@ -6,6 +6,7 @@ printer's screen reads the file, and a config block the U1 viewer uses for colou
 Heads are numbered 1-4 like the printer's screen; in G-code they are T0-T3.
 """
 import math
+import re
 from datetime import datetime
 
 FIL_AREA = math.pi * 0.875 ** 2  # 1.75mm filament
@@ -13,6 +14,17 @@ BED = (0.5, 1.0, 270.5, 271.0)
 MESH_LIMITS = (30.0, 65.0, 240.0, 246.0)
 TRAVEL_F = 18000
 Z_F = 1200
+
+# How Snapmaker Orca's U1 profile (0.20mm Standard, 0.4 nozzle, stock hot end) prints each feature: speeds in mm/s and
+# accelerations in mm/s². The calibration prints use them, so a test behaves like a real print; every move is also
+# held under the filament's max volumetric flow.
+SPEED = {"Outer wall": 200, "Inner wall": 300, "Solid infill": 250, "Top surface": 200, "Sparse infill": 270,
+         "Overhang": 30, "Bridge": 50}
+FIRST_LAYER_SPEED = 50
+ACCEL = {"Outer wall": 5000, "Top surface": 2000}
+DEFAULT_ACCEL = 10000
+FIRST_LAYER_ACCEL = 500
+MIN_SPEED = 20  # the slowest a layer is slowed to for its minimum layer time (Orca's slow_down_min_speed)
 
 PURIFIER = {
     "cool": "SET_PURIFIER_MODE MODE=1 DESIRE_TEMP=42 ALARM_TEMP=48 FAN_SPEED=0.6 DELAY_OFF=0 ; strong cooling",
@@ -37,7 +49,12 @@ class Gcode:
         self.head = next(iter(self.heads))
         self.head_start = self.head
         self.retracted = True  # the start sequence ends retracted-ish; first move primes
-        self.flow = 1.0
+        self.flow = None  # None: each head's calibrated flow ratio; a number overrides it (the flow test)
+        self.min_layer_time = None  # None: the filament's; 0 turns the slow-down off (the pressure advance test)
+        self.accel = None
+        self.trail = []  # the extrusion path since the last travel, for wiping
+        self._layer_at = None  # where the current layer starts in the body, and its clock
+        self._layer_t0 = 0.0
         self.layers = 0
         self.e_used = {h: 0.0 for h in self.heads}
         self.seconds = 0.0
@@ -64,16 +81,57 @@ class Gcode:
     def fil(self, head=None):
         return self.heads[head or self.head]
 
-    def retract(self):
-        if not self.retracted:
-            v = self.fil()
-            self.p(f"G1 E-{f(v['retraction_length'])} F{int(v['retraction_speed'] * 60)}")
-            self.retracted = True
+    def retract(self, wipe=True):
+        """Retract, wiping back over the line just printed while it does (Orca's U1 profile: a 2mm wipe, all of
+        the retraction during it)."""
+        if self.retracted:
+            return
+        v = self.fil()
+        r, rs = v["retraction_length"], v["retraction_speed"]
+        self.retracted = True
+        if r <= 0:
+            return
+        path = self._wipe_path(v.get("wipe", 0)) if wipe else []
+        total = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip([(self.x, self.y)] + path, path))
+        if total < 0.2:
+            self.p(f"G1 E-{f(r)} F{int(rs * 60)}")
+            self.seconds += r / rs
+            return
+        feed = min(TRAVEL_F / 60 * 0.8, total / (r / rs))  # the retraction ends with the wipe, at no more than its speed
+        prev = (self.x, self.y)
+        for q in path:
+            d = math.hypot(q[0] - prev[0], q[1] - prev[1])
+            self.p(f"G1 X{f(q[0])} Y{f(q[1])} E-{f(r * d / total, 5)} F{int(feed * 60)}")
+            prev = q
+        self.x, self.y = prev
+        self.seconds += total / feed
+        self.trail = []
+
+    def _wipe_path(self, dist):
+        """Points back along the extrusion just printed, `dist` mm in all."""
+        if dist <= 0 or self.x is None or len(self.trail) < 2:
+            return []
+        out, left = [], dist
+        cur = (self.x, self.y)
+        for q in reversed(self.trail[:-1]):
+            d = math.hypot(q[0] - cur[0], q[1] - cur[1])
+            if d < 1e-9:
+                continue
+            if d >= left:
+                t = left / d
+                out.append((cur[0] + (q[0] - cur[0]) * t, cur[1] + (q[1] - cur[1]) * t))
+                return out
+            out.append(q)
+            left -= d
+            cur = q
+        return out
 
     def unretract(self):
         if self.retracted:
             v = self.fil()
-            self.p(f"G1 E{f(v['retraction_length'])} F{int(v['retraction_speed'] * 60)}")
+            if v["retraction_length"] > 0:
+                self.p(f"G1 E{f(v['retraction_length'])} F{int(v['retraction_speed'] * 60)}")
+                self.seconds += v["retraction_length"] / v["retraction_speed"]
             self.retracted = False
 
     def travel(self, x, y, lift=0.4):
@@ -92,13 +150,20 @@ class Gcode:
         if self.x is not None:
             self.seconds += math.hypot(x - self.x, y - self.y) / (TRAVEL_F / 60) + 0.1
         self.x, self.y = x, y
+        self.trail = [(x, y)]
 
     def extrude(self, x, y, w, h, speed):
         """Extrude a line to (x, y): w line width, h layer height (mm), speed in mm/s."""
         self.unretract()
         d = math.hypot(x - self.x, y - self.y)
-        e = d * w * h / FIL_AREA * self.flow
+        v = self.fil()
+        flow = self.flow if self.flow is not None else v.get("flow_ratio", 1.0)
+        speed = min(speed, v.get("max_volumetric", 1e9) / (w * h * flow))  # never past what the hot end melts
+        e = d * w * h / FIL_AREA * flow
         self.p(f"G1 X{f(x)} Y{f(y)} E{f(e, 5)} F{int(speed * 60)}")
+        if not self.trail or self.trail[-1] != (self.x, self.y):
+            self.trail = [(self.x, self.y)]
+        self.trail.append((x, y))
         self.e_used[self.head] += e
         self.seconds += d / speed
         self.x, self.y = x, y
@@ -114,9 +179,42 @@ class Gcode:
     def kind(self, name, w):
         self.p(f";TYPE:{name}")
         self.p(f";WIDTH:{f(w)}")
+        self.set_accel(FIRST_LAYER_ACCEL if self.layers <= 1 else ACCEL.get(name, DEFAULT_ACCEL))
+
+    def set_accel(self, a):
+        if a != self.accel:
+            self.p(f"M204 S{int(a)}")
+            self.accel = a
+
+    def speed(self, name):
+        """The U1 profile's speed for this feature (the first layer's on layer 1); extrude() caps it by flow."""
+        return FIRST_LAYER_SPEED if self.layers <= 1 else SPEED.get(name, SPEED["Inner wall"])
+
+    def _end_layer(self):
+        """Slow the layer just drawn to the filament's minimum layer time, as a slicer does, so small tests cool
+        like real parts."""
+        if self._layer_at is None:
+            return
+        mlt = self.min_layer_time if self.min_layer_time is not None else self.fil().get("min_layer_time", 0)
+        took = self.seconds - self._layer_t0
+        if mlt and 0 < took < mlt:
+            k = took / mlt
+            for i in range(self._layer_at, len(self.body)):
+                ln = self.body[i]
+                if ln.startswith("G1 X") and " E" in ln and " E-" not in ln:
+                    m = re.search(r" F(\d+)$", ln)
+                    if m:
+                        self.body[i] = ln[:m.start()] + f" F{max(MIN_SPEED * 60, int(int(m.group(1)) * k))}"
+            self.seconds = self._layer_t0 + mlt
+        self._layer_at = None
+
+    def finish(self):
+        """Close the last layer (text() does this; call it before reading body directly)."""
+        self._end_layer()
 
     def layer(self, z, h):
         self.retract()
+        self._end_layer()
         self.layers += 1
         self.p(";LAYER_CHANGE")
         self.p(f";Z:{f(z)}")
@@ -126,6 +224,8 @@ class Gcode:
         self.p(f"SET_PRINT_STATS_INFO CURRENT_LAYER={self.layers}")
         self.z = z
         self.max_z = max(self.max_z, z)
+        self._layer_at, self._layer_t0 = len(self.body), self.seconds
+        self.trail = []
 
     def fan(self, pct):
         self.p(f"M106 S{int(round(max(0, min(100, pct)) * 2.55))}")
@@ -159,10 +259,12 @@ class Gcode:
         self.p(f"T{head - 1}")
         self.p(f"SM_PRINT_PREEXTRUDE_FILAMENT INDEX={head - 1}")
         self.p("G90")
+        self.pressure_advance(new["pressure_advance"])
         self.fan(new["fan"])
         self.p(f"G1 E-{f(new['retraction_length'])} F1800")
         self.head = head
         self.retracted = True
+        self.trail = []
         self.x = self.y = None
         self.need_z = True
         self.swaps += 1
@@ -187,11 +289,12 @@ class Gcode:
         if self.defect:
             L.append("DEFECT_DETECTION_DETECT_BED")
         L += ["SM_PRINT_CHECK_SWITCH_EXTRUDER",
-              "; auto feed + dynamic flow (pressure advance) calibration, per used head"]
+              "; auto feed per used head. The U1's own pressure advance measurement (SM_PRINT_FLOW_CALIBRATE) is",
+              "; left out: each head prints with its calibrated value, set below and at every tool change."]
         for i, t in enumerate(used):
             if i + 1 < len(used):
                 L.append(f"SM_PRINT_EXTRUDER_PREHEAT EXTRUDER={used[i + 1]} TEMP=140")
-            L += [f"SM_PRINT_AUTO_FEED EXTRUDER={t}", f"SM_PRINT_FLOW_CALIBRATE EXTRUDER={t}"]
+            L += [f"SM_PRINT_AUTO_FEED EXTRUDER={t}"]
         L += [f"M104 S0 T{t} A0" for t in range(4)]
         ft = int(first["first_layer_temp"])
         L += [f"M104 T{h0} S{ft}", f"T{h0}", f"M109 T{h0} S{ft}", f"SM_PRINT_PREEXTRUDE_FILAMENT INDEX={h0}",
@@ -219,10 +322,13 @@ class Gcode:
                      f"POLYGON=[[{f(x0)},{f(y0)}],[{f(x1)},{f(y0)}],[{f(x1)},{f(y1)}],[{f(x0)},{f(y1)}],[{f(x0)},{f(y0)}]]")
         L += ["; start line", "G90", "G1 Z1.5", "G0 X85.0 Y1.0 Z2 F18000", f"M109 S{ft}", "G1 Z0.2", "M83",
               "G1 X185.0 E15.0 F360", "G1 Z1.5", "G90", "M106 S0",
-              "G90", "M83", "G92 E0", "; ===== end of start ====="]
+              "G90", "M83", "G92 E0",
+              f"SET_PRESSURE_ADVANCE ADVANCE={f(first['pressure_advance'], 4)} ; {first['name']}",
+              "; ===== end of start ====="]
         return L
 
     def text(self):
+        self._end_layer()
         now = datetime.now()
         heads = list(self.heads)
         fils = [self.heads.get(h) for h in range(1, 5)]
@@ -238,6 +344,8 @@ class Gcode:
              f"; job: {self.job}"]
         L += [f"; note: {n}" for n in self.notes]
         L += ["; note: Keep the screen's filament-to-head mapping 1:1 (T0=head 1 ...).",
+              "; note: Leave Dynamic Flow Calibration off if you start this from the printer's screen: the file sets "
+              "each head's calibrated pressure advance itself.",
               "; HEADER_BLOCK_START", f"; total layer number: {self.layers}",
               f"; max_z_height: {self.max_z:.2f}", "; HEADER_BLOCK_END", ""]
         L += self._start()

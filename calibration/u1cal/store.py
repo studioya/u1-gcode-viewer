@@ -78,13 +78,17 @@ def save_filament(fl):
     return fl
 
 
-def effective(fl):
-    """The values to print this filament with: calibrated where known, else the material's defaults."""
+def effective(fl, head=None):
+    """The values to print this filament with: calibrated where known, else the material's defaults. With a head,
+    a value measured on that head (pressure advance) wins over the filament's general one."""
     m = material(fl.get("material"))
     out = {k: v for k, v in m.items() if k != "ranges"}
     for k, v in (fl.get("values") or {}).items():
         if isinstance(v, dict) and v.get("value") is not None:
             out[k] = v["value"]
+            ph = (v.get("per_head") or {}).get(str(head)) if head else None
+            if ph is not None:
+                out[k] = ph
     out["first_layer_temp"] = out["nozzle_temp"] + (m["first_layer_temp"] - m["nozzle_temp"])
     out["standby_temp"] = out["nozzle_temp"] - 40
     out.update({"id": fl["id"], "name": fl["name"], "material": fl.get("material", "PLA").upper(),
