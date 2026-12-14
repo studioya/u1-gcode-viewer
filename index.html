@@ -2785,7 +2785,7 @@ addEventListener('message', (e) => {
   if (e.origin !== location.origin || e.source !== $('calFrame').contentWindow) return;
   const m = e.data || {};
   if (m.type === 'u1-open' && typeof m.file === 'string' && m.file) {
-    closeCal();
+    if (!m.send) closeCal();  // Send to printer: calibration stays open, and the send window opens over it
     pageLog(`calibration asked to ${m.send ? 'send' : 'show'}: ${m.file}`);
     if (m.send) pendingSend = m.file;
     stopPreview(false);
