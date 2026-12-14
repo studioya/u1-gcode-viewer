@@ -506,6 +506,7 @@ function testItem(t, f, head, key) {
     </div>
     ${isOpen ? `<form class="box" data-gen="${esc(key)}" data-test="${esc(t.id)}" data-fil="${esc(fid || '')}" novalidate>
       ${isOpen.loading ? '<p class="note">Working out a range from what\'s known so far…</p>' : `
+      ${isOpen.rerun ? `<p class="msg warn" role="status"><b>Run it again.</b> ${esc(isOpen.rerun)}</p>` : ''}
       <div class="fields">${t.params.length ? testParamsHtml(t, isOpen.params, key) : ''}
         ${f ? `<label class="field"><span>Head</span><select name="head">${[1, 2, 3, 4].map(h => `<option value="${h}" ${h === (isOpen.head || head) ? 'selected' : ''}>Head ${h}${S.heads[h] === fid ? ' (loaded)' : ''}</option>`).join('')}</select></label>` : ''}</div>
       <p class="note">Suggested hood: <b>${esc(isOpen.hood)}</b>. ${f && f.material !== 'PLA' && f.material !== 'PETG' ? 'ABS and ASA warp and crack in a draught.' : 'PLA can soften in the extruder in a closed, warm chamber.'}</p>
@@ -581,8 +582,12 @@ function wireTests(root) {
       const ap = Object.entries(r.applied || {}).map(([k, v]) => `${valLabel(k.replace('printer.', ''))}: ${v.from ?? 'default'} → ${typeof v.to === 'object' ? JSON.stringify(v.to) : v.to}`);
       Object.keys(lastGen).forEach(k => { if (k.endsWith(':' + p.test)) delete lastGen[k]; });
       Object.keys(open).forEach(k => { if (k.endsWith(':' + p.test)) delete open[k]; });
+      if (r.rerun) {  // the pick was the first or last value: open the test again with the range moved around it
+        const key = `${p.filament || 'printer'}:${p.test}`;
+        open[key] = { params: r.rerun.params, hood, head: p.head, rerun: r.rerun.why };
+      }
       await refresh();
-      flash(ap.length ? 'Saved. ' + ap.join(' · ') : 'Saved.');
+      flash((ap.length ? 'Saved. ' + ap.join(' · ') : 'Saved.') + (r.rerun ? ' It was at the edge of the range: a second print is set up below.' : ''));
     } catch (e) { say(msg, 'bad', esc(e.message)); }
   }));
   root.querySelectorAll('[data-skip]').forEach(b => b.addEventListener('click', async () => {

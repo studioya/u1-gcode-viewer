@@ -356,6 +356,58 @@ def _generate_orca_plate(jobs, r):
     return {"file": name, "entries": out, "plan": r, "swaps": g.swaps, "layers": g.layers}
 
 
+# Hard limits a pick can sit on without the real value lying past it.
+BOUNDS = {"temp_tower": (170, 350), "pressure_advance": (0, None), "retraction": (0, None), "flow": (0.5, 1.5),
+          "max_flow": (1, None), "cooling": (0, 100)}
+
+
+def rerun_for(pe, pick):
+    """If a pick is the first or last value a print offered, the best value may lie past the range. Returns the
+    params of a re-run with the range moved so the pick sits in its middle, or None."""
+    tid, p = pe["test"], pe.get("params") or {}
+    try:
+        vals = [o["value"] for o in options(tid, p)]
+    except (ValueError, KeyError, TypeError):
+        return None
+    if len(vals) < 3 or pick not in (min(vals), max(vals)):
+        return None
+    lo_b, hi_b = BOUNDS.get(tid, (None, None))
+    low = pick == min(vals)
+    if (low and lo_b is not None and pick <= lo_b) or (not low and hi_b is not None and pick >= hi_b):
+        return None  # it's on a hard limit: nothing lies past it
+    side = "lowest" if low else "highest"
+    try:
+        base = dict(suggest(tid, pe.get("filament"), pe.get("head"))["params"])
+    except ApiError:
+        return None
+    if tid == "cooling":
+        span = max(vals) - min(vals)
+        a, b = (max(0, pick - span), pick) if low else (pick, min(100, pick + span))
+        n = len(vals)
+        base["fans"] = sorted({int(round((a + (b - a) * i / (n - 1)) / 5) * 5) for i in range(n)})
+    elif "start" in p and "end" in p:
+        half = abs(p["end"] - p["start"]) / 2
+        step = p.get("step") or base.get("step") or 1
+        a, b = pick - half, pick + half
+        if lo_b is not None:
+            a, b = max(lo_b, a), max(lo_b, b)
+        if hi_b is not None:
+            a, b = min(hi_b, a), min(hi_b, b)
+        snap = lambda v: round(round(v / step) * step, 4)
+        if tid == "temp_tower":  # hottest at the bottom, in the tower's 5°C blocks
+            a, b = int(round(b / 5) * 5), int(round(a / 5) * 5)
+        else:
+            a, b = snap(a), snap(b)
+        base.update(start=a, end=b)
+        if "step" in p:
+            base["step"] = step
+    else:
+        return None
+    return {"side": side, "params": base,
+            "why": f"{pick:g} was the {side} value this print offered, so the best may lie past it. "
+                   "Run it again with the range moved so it sits in the middle."}
+
+
 def record(print_id, result, hood, notes="", apply=True):
     """Record what a calibration print showed. hood (open/closed) is required on every result."""
     if hood not in HOODS:
@@ -399,9 +451,14 @@ def record(print_id, result, hood, notes="", apply=True):
             pr["values"][k] = {"value": v, "date": store.now(), "test": t["id"], "print_id": print_id, "hood": hood}
             applied["printer." + k] = {"from": old, "to": v}
         store.save_printer(pr)
-    return store.append({"kind": "result", "print_id": print_id, "test": t["id"], "filament": pe.get("filament"),
-                         "head": pe["head"], "result": clean, "hood": hood, "notes": notes, "applied": applied,
-                         "chamber": _chamber_logs(hist).get(print_id)})
+    entry = store.append({"kind": "result", "print_id": print_id, "test": t["id"], "filament": pe.get("filament"),
+                          "head": pe["head"], "result": clean, "hood": hood, "notes": notes, "applied": applied,
+                          "chamber": _chamber_logs(hist).get(print_id)})
+    if "pick" in clean:
+        rr = rerun_for(pe, clean["pick"])
+        if rr:
+            entry = dict(entry, rerun=rr)
+    return entry
 
 
 def skip(print_id, notes=""):
