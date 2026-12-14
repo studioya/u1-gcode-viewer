@@ -91,6 +91,18 @@ Why `localhost` works: the U1's stock `moonraker.conf` lists `*://localhost:*`, 
 - three.js is pinned with integrity hashes, so the browser refuses a modified copy from the CDN.
 - The U1's stock settings let any device on your network control the printer without a login (`trusted_clients`), and allow any page served from `localhost` to call it. Keep the printer on a network only trusted devices use, never forward its ports to the internet, and decline local-network access requests from websites you don't trust.
 
+## Muddling a print
+
+**Muddle** (top bar, next to Send to printer) makes a muddled copy of the open file, the way Yarden's G-code muddler does: in every layer it shuffles the moves and shifts them sideways, so a clean print turns into something like a bird's nest. It shows only when the viewer runs from the launcher, which does the work.
+
+1. Open a real slice (sliced with arc fitting off), then click **Muddle**.
+2. Set **Jitter** (how messy: 0 is the clean print, 1% the top of the website's gauge), **Shift at full jitter**, **Reach** and **Seed**. **New seed** gives a different nest with the same settings; **Website settings** puts everything back to the website's.
+3. Click **Muddle**. The result is saved in `Documents\U1 jobs` as `<name> muddled j<jitter> s<seed>.gcode` and opens in a new tab. The open file isn't changed, and nothing is ever overwritten.
+
+The muddled file's **Summary** starts with a **Muddled** box: the settings, and filament, printing path and strand lengths against the clean print. **Checks** adds what to watch: moves that run dry, the muddled first layer, and whether every move stays on the bed. The slicer's time and filament in the file's header are the clean print's; the viewer's own time and filament read the muddled moves.
+
+The engine is `launcher/muddle.py`, the same script as the gcode-muddler Claude skill, a port of Reel Studio's `muddle()`. It writes relative E, lays the slicer's bead per mm along each new move, keeps each move at its own speed, and refuses files that would leave the bed, use arc moves, or were sliced for a simulated nozzle.
+
 ## Calibration suite
 
 **Calibration** (top right in the viewer, or `http://localhost:8765/calibration`) generates calibration prints for each filament and head, and keeps a record of what they showed. It only works through the launcher, which reads and saves the data.
