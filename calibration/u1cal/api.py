@@ -118,12 +118,22 @@ def _chamber_logs(hist):
             for e in hist if e.get("kind") == "chamber" for i in e["print_ids"]}
 
 
-def suggest(tid, fid=None, head=None):
+def suggest(tid, fid=None, head=None, follow_edge=True):
     t = _test(tid)
     fil = _fil(fid) if t["scope"] == "filament" else None
     head = int(head or (_head_of(fid) if fid else 1) or 1)
     ctx = _ctx(t, fil, head)
     params = t["suggest"](ctx.get("fil"), ctx)
+    if fil and follow_edge:  # the last result was at the edge of its range: suggest the re-run it called for
+        hist = store.history()
+        last = next((e for e in reversed(hist) if e.get("kind") == "result" and e.get("test") == tid
+                     and store.resolve(e.get("filament") or "") == fil["id"] and "pick" in (e.get("result") or {})), None)
+        pe = last and next((e for e in hist if e.get("kind") == "print" and e["id"] == last["print_id"]), None)
+        # only for a print of the current design (an old design's range doesn't carry over)
+        same = pe and set(params) <= set(pe.get("params") or {})
+        rr = same and rerun_for(pe, last["result"]["pick"])
+        if rr:
+            params = rr["params"]
     hood = (ctx["mat"] or material("PLA"))["hood"] if fil else (
         "closed" if any(f["chamber"] == "warm" for f in ctx.get("heads_fil", {}).values()) else "open")
     return {"params": params, "options": options(tid, params) if params else [], "hood": hood}
@@ -361,6 +371,30 @@ BOUNDS = {"temp_tower": (170, 350), "pressure_advance": (0, None), "retraction":
           "max_flow": (1, None), "cooling": (0, 100)}
 
 
+def streak(pe):
+    """How many results in a row, up to this print's, were picked at the edge of their range on the same side."""
+    hist = store.history()
+    prints = {e["id"]: e for e in hist if e.get("kind") == "print"}
+    res = [e for e in hist if e.get("kind") == "result" and e.get("test") == pe["test"]
+           and store.resolve(e.get("filament") or "") == store.resolve(pe.get("filament") or "")
+           and "pick" in (e.get("result") or {})]
+    n, side = 0, None
+    for e in reversed(res):
+        pr = prints.get(e["print_id"])
+        if not pr:
+            break
+        try:
+            vals = [o["value"] for o in options(pr["test"], pr.get("params") or {})]
+        except (ValueError, KeyError, TypeError):
+            break
+        pick = e["result"]["pick"]
+        here = "low" if pick == min(vals) else "high" if pick == max(vals) else None
+        if here is None or (side and here != side):
+            break
+        side, n = here, n + 1
+    return n
+
+
 def rerun_for(pe, pick):
     """If a pick is the first or last value a print offered, the best value may lie past the range. Returns the
     params of a re-run with the range moved so the pick sits in its middle, or None."""
@@ -377,7 +411,7 @@ def rerun_for(pe, pick):
         return None  # it's on a hard limit: nothing lies past it
     side = "lowest" if low else "highest"
     try:
-        base = dict(suggest(tid, pe.get("filament"), pe.get("head"))["params"])
+        base = dict(suggest(tid, pe.get("filament"), pe.get("head"), follow_edge=False)["params"])
     except ApiError:
         return None
     if tid == "cooling":
@@ -388,6 +422,10 @@ def rerun_for(pe, pick):
     elif "start" in p and "end" in p:
         half = abs(p["end"] - p["start"]) / 2
         step = p.get("step") or base.get("step") or 1
+        # Two edge picks in a row on the same side: the picks are walking, or the steps are too fine to read.
+        # Widen the range and double the step, so the difference between neighbours is easy to see.
+        if streak(pe) >= 2:
+            half, step = half * 2, step * 2
         a, b = pick - half, pick + half
         if lo_b is not None:
             a, b = max(lo_b, a), max(lo_b, b)

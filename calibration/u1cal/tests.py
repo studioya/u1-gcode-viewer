@@ -194,11 +194,17 @@ def flow_gen(p, ctx):
                f"with {fil['name']}'s calibrated temperature and pressure advance.",
                "Look at the middle of each top in light from the side, and run a fingernail over it. Pick the pad where the "
                "spiral's turns just touch: no gaps between them and no raised ridges. Between two, take the higher.",
+               "Light or glossy filament hides it: rub a marker over every top and wipe it off with a dry cloth. Ink stays "
+               "in the gaps of under-extruded pads; over-extruded tops are rough and smeared. The first pad with no ink "
+               "left in it is the one.",
                "If the best pad is the first or the last, the right value is past the range: run it again shifted."],
               bed_temp=ctx["bed"], chamber=fil["chamber"])
     rows = math.ceil(len(flows) / cols)
     r = dia / 2
     n = bottom + sparse + top
+    # Well below the hot end's limit: near max flow the nozzle falls a few % short, which would read as flow.
+    cap = 0.7 * fil["max_volumetric"] / (lw * lh * max(flows))
+    sp = lambda name: min(g.speed(name), cap)
     for k in range(n):
         g.layer(round((k + 1) * lh, 3), lh)
         if k == 0:
@@ -212,19 +218,19 @@ def flow_gen(p, ctx):
             cx = X0 + (c - (cols - 1) / 2) * pitch
             cy = Y0 + ((rows - 1) / 2 - rr) * pitch
             g.flow = fl
-            round_walls(g, cx, cy, r, 2, lw, lh, g.speed("Outer wall"), g.speed("Inner wall"))
+            round_walls(g, cx, cy, r, 2, lw, lh, sp("Outer wall"), sp("Inner wall"))
             inner = r - 2 * lw + lw * 0.15  # the fill overlaps the inner wall by 15% of a line, as Orca does
             if bottom <= k < bottom + sparse:
                 g.kind("Sparse infill", lw)
-                chords(g, cx, cy, inner - lw / 2, lw, lh, g.speed("Sparse infill"), spacing=lw / 0.2, along_x=k % 2 == 0)
+                chords(g, cx, cy, inner - lw / 2, lw, lh, sp("Sparse infill"), spacing=lw / 0.2, along_x=k % 2 == 0)
             else:
                 name = "Top surface" if last else "Solid infill"
                 g.kind(name, lw)
                 pts = spiral_pts(cx, cy, inner - lw / 2, lw, outward=k % 2 == 0)
-                g.path(pts, lw, lh, g.speed(name))
+                g.path(pts, lw, lh, sp(name))
             if i == 0 and k < 3:
                 g.kind("Outer wall", lw)
-                g.path(rect(cx - r - 2.5, cy + r - 1.5, 3, 3), lw, lh, g.speed("Outer wall"), closed=True)
+                g.path(rect(cx - r - 2.5, cy + r - 1.5, 3, 3), lw, lh, sp("Outer wall"), closed=True)
         g.flow = None
     return g
 
