@@ -75,7 +75,9 @@ a.btn { text-decoration: none; color: inherit; }
 .live { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; padding: 0 2px 7px; }
 .live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 6px; vertical-align: 1px; }
 .live.off::before { background: var(--muted); opacity: .5; }
-.work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 12px; min-height: 0; }
+.work { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 380px; grid-template-rows: minmax(0, 1fr); gap: 12px; min-height: 0; }
+/* the window holds the page: the side panel scrolls inside it, so its content never resizes the 3D view */
+@media (min-width: 961px) { .app { height: 100%; min-height: 0; } }
 .stage-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
 .stage { position: relative; flex: 1; min-height: 420px; background: var(--stage); border-radius: 10px; overflow: hidden; color: var(--stage-ink); }
 .stage canvas#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
@@ -107,7 +109,7 @@ a.btn { text-decoration: none; color: inherit; }
 .loading .err { color: #f0a197; max-width: 520px; }
 .rail { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 6px 12px; align-items: center; }
 .rail .lbl { font: 500 11px/1 var(--f-body); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
-.rail .read { font: 12px var(--f-mono); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+.rail .read { font: 12px var(--f-mono); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; min-width: 32ch; }
 .rail .read b { color: var(--ink); font-weight: 500; }
 .rangewrap { position: relative; height: 46px; }
 .rangewrap canvas { position: absolute; left: 0; right: 0; top: 0; width: 100%; height: 28px; display: block; }
@@ -219,7 +221,10 @@ dialog.send .prog i { background: var(--accent); }
 .mud .hint { font-size: 12px; color: var(--muted); margin: 0; }
 .mud label.tick { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
 .mud label.tick input { margin-top: 3px; accent-color: var(--accent); }
-.mud .mstate { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.mud .mstate { display: grid; grid-template-columns: minmax(0, 1fr) 118px; align-items: center; gap: 10px; }
+.mud .mstate > span { min-height: 2.9em; display: flex; align-items: center; }
+.mud .mstate .btn { width: 100%; }
+.mud #mSave { min-width: 150px; }
 .mud .mstate b { font-weight: 600; }
 .mud .ramp { display: flex; flex-direction: column; gap: 8px; }
 .mud .ramp[hidden] { display: none; }
@@ -229,6 +234,9 @@ dialog.send .prog i { background: var(--accent); }
 .mud .rrow output { font: 500 12.5px var(--f-mono); text-align: right; }
 .mud .rrow .x { border: 0; background: none; color: var(--muted); font-size: 16px; cursor: pointer; padding: 0 4px; }
 .mud .rrow .x:disabled { visibility: hidden; }
+.tip { position: fixed; z-index: 1000; max-width: 280px; padding: 6px 9px; border-radius: 6px; background: #262422; color: #f4efe6; font: 12.5px/1.4 var(--f-body); box-shadow: 0 4px 14px rgba(0,0,0,.28); pointer-events: none; opacity: 0; transition: opacity .12s; }
+.tip.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .tip { transition: none; } }
 .mud .busy { color: var(--muted); font-size: 12.5px; margin: 0; min-height: 1.2em; }
 .mud .msg { font-size: 12.5px; border-radius: 8px; padding: 8px 10px; background: var(--chip); overflow-wrap: anywhere; margin: 0; }
 .mud .msg.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
@@ -415,13 +423,13 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
             <select id="mExtrude"><option value="flow">Full bead along each new move</option><option value="keep">Each move keeps its own plastic (thinner)</option></select>
           </label>
           <label class="tick"><input type="checkbox" id="mSkirt"> <span>Muddle the skirt or brim too</span></label>
-          <p class="busy" id="mBusy" aria-live="polite"></p>
-          <div id="mNumbers"></div>
-          <p class="msg" id="mMsg" hidden role="status" aria-live="polite"></p>
           <div class="row">
             <button class="btn primary" type="button" id="mSave" disabled>Save muddled file</button>
             <button class="btn" type="button" id="mReset">Website settings</button>
           </div>
+          <p class="busy" id="mBusy" aria-live="polite"></p>
+          <p class="msg" id="mMsg" hidden role="status" aria-live="polite"></p>
+          <div id="mNumbers"></div>
           <p class="note">Each change shows in the 3D view, Summary and Checks straight away. Nothing is saved until you press Save. Send to printer sends what's on screen.</p>
         </section>
         <section class="panel" id="p-checks" role="tabpanel" aria-labelledby="tab-checks" hidden></section>
@@ -1618,10 +1626,10 @@ function drawLegend() {
   let html = '';
   if (state.mode === 0) {
     html += '<h4>Tools</h4>';
-    D.tools.filter(t => t.segs > 0).forEach(t => { html += `<button class="li${toolOn[t.t] ? '' : ' off'}" data-tool="${t.t}"><span class="sw" style="background:${D.toolHex[t.t]}"></span>T${t.t} · ${esc(toolLabel(t.t))}</button>`; });
+    D.tools.filter(t => t.segs > 0).forEach(t => { html += `<button class="li${toolOn[t.t] ? '' : ' off'}" data-tool="${t.t}" title="Click to ${toolOn[t.t] ? 'hide' : 'show'} what T${t.t} prints"><span class="sw" style="background:${D.toolHex[t.t]}"></span>T${t.t} · ${esc(toolLabel(t.t))}</button>`; });
   } else if (state.mode === 1) {
     html += '<h4>Features</h4>';
-    D.tType.forEach((tt, i) => { if (tt <= 0) return; html += `<button class="li${typeOn[i] ? '' : ' off'}" data-type="${i}"><span class="sw" style="background:${FEATURE_COLORS[i]}"></span>${esc(D.typeNames[i])}</button>`; });
+    D.tType.forEach((tt, i) => { if (tt <= 0) return; html += `<button class="li${typeOn[i] ? '' : ' off'}" data-type="${i}" title="Click to ${typeOn[i] ? 'hide' : 'show'} ${esc(D.typeNames[i]).toLowerCase()}"><span class="sw" style="background:${FEATURE_COLORS[i]}"></span>${esc(D.typeNames[i])}</button>`; });
   } else {
     const r = state.mode === 2 ? D.speedRange : D.flowRange;
     html += `<h4>${state.mode === 2 ? 'Speed, mm/s' : 'Flow, mm³/s'}</h4><div class="ramp"></div><div class="rampnums"><span>${fmtNum(r[0], state.mode === 2 ? 0 : 1)}</span><span>${fmtNum(r[1], state.mode === 2 ? 0 : 1)}</span></div>`;
@@ -1797,8 +1805,8 @@ function renderChecks() {
   checks.forEach((c, k) => {
     html += `<div class="check ${c.sev}"><div class="t"><span>${c.title}</span><span class="sev">${sevName[c.sev]}</span></div><p>${c.detail}</p>`;
     const acts = [];
-    if (c.jump !== undefined && c.jump !== null) acts.push(`<button class="linkbtn" data-jump="${c.jump}">Show in 3D</button>`);
-    if (c.tab) acts.push(`<button class="linkbtn" data-tab="${c.tab}">See commands</button>`);
+    if (c.jump !== undefined && c.jump !== null) acts.push(`<button class="linkbtn" data-jump="${c.jump}" title="Jump the 3D view to where this happens">Show in 3D</button>`);
+    if (c.tab) acts.push(`<button class="linkbtn" data-tab="${c.tab}" title="List the commands in this file, in the G-code tab">See commands</button>`);
     (c.src || []).forEach(s => acts.push(`<a href="${SRC[s].url}" target="_blank" rel="noopener">${esc(SRC[s].label)}</a>`));
     if (acts.length) html += `<div class="acts">${acts.join('')}</div>`;
     html += '</div>';
@@ -2502,8 +2510,8 @@ function renderRamp() {
   if (!rampPts.length) rampPts = [[1, 0], [N, +$('mJitter').value || 0.3]];
   rampPts.forEach(q => { q[0] = Math.max(1, Math.min(N, Math.round(q[0]) || 1)); });
   $('mRampRows').innerHTML = rampPts.map((q, i) => `<div class="rrow" data-i="${i}"><span>Layer</span>
-    <input type="number" min="1" max="${N}" step="1" value="${q[0]}" aria-label="Point ${i + 1}: layer">
-    <input type="range" min="0" max="1" step="0.01" value="${q[1]}" aria-label="Point ${i + 1}: jitter">
+    <input type="number" min="1" max="${N}" step="1" value="${q[0]}" aria-label="Point ${i + 1}: layer" title="The layer this point sets (1 is the first layer)">
+    <input type="range" min="0" max="1" step="0.01" value="${q[1]}" aria-label="Point ${i + 1}: jitter" title="How messy the print is at this layer">
     <output>${fmtNum(q[1], 2)}%</output>
     <button type="button" class="x" title="Remove this point" aria-label="Remove point ${i + 1}" ${rampPts.length < 2 ? 'disabled' : ''}>×</button></div>`).join('');
   $('mRampRows').querySelectorAll('.rrow').forEach(r => {
@@ -2680,6 +2688,98 @@ $('mSeedNew').addEventListener('click', () => { $('mSeed').value = 1 + Math.floo
 $('mReset').addEventListener('click', () => { muddleSet(Object.assign({}, MUDDLE_SITE)); request(); });
 $('mSave').addEventListener('click', saveMud);
 muddleSet(muddlePrefs());
+
+// ---------- tooltips ----------
+// Every control explains itself on hover (and on keyboard focus). Texts live in title attributes, set here
+// for the page's fixed controls and inline for ones drawn later; a quick styled tip replaces the browser's slow one.
+const TIPS = {
+  calLink: 'Open the calibration suite: test prints and results for each head',
+  fileInput: 'Open a .gcode file from this computer. You can also drop files anywhere on the page',
+  'label[for="fileInput"]': 'Open a .gcode file from this computer. You can also drop files anywhere on the page',
+  sendHost: 'The printer\'s address: the one you open Fluidd at',
+  sendKey: 'Only needed if your printer was set up to ask for a key',
+  sendStart: 'Start printing as soon as the upload finishes. Untick to only add the file to the printer',
+  sendAck: 'Tick to print even though the Checks tab lists problems',
+  sendRemember: 'Keep the printer\'s address in this browser for next time',
+  sendFind: 'Look for the printer on your network (about 5 seconds)',
+  sendTest: 'Check that the printer answers, and whether it\'s busy',
+  sendCancel: 'Close this window, or stop an upload in progress',
+  sendGo: 'Send the file to the printer',
+  '[data-mode="0"]': 'Colour the moves by which head prints them',
+  '[data-mode="1"]': 'Colour the moves by part of the print: walls, infill, supports and so on',
+  '[data-mode="2"]': 'Colour the moves by speed',
+  '[data-mode="3"]': 'Colour the moves by how much plastic flows each second',
+  'label:has(#tgTravel)': 'Show the moves where the nozzle travels without printing',
+  'label:has(#tgSwaps)': 'Mark where each head swap happens',
+  'label:has(#tgColl)': 'Mark travel moves that pass through plastic already printed',
+  'label:has(#tgDim)': 'Fade the layers below the top one, so the top layer stands out',
+  '[data-view="iso"]': 'Angled view of the whole print',
+  '[data-view="top"]': 'Look straight down on the plate',
+  '[data-view="front"]': 'Look at the print from the front',
+  '[data-view="fit"]': 'Zoom so the whole print fits',
+  gl: 'Drag to turn, right-drag to move, scroll to zoom',
+  hist: 'Time per layer, low to high',
+  lmin: 'Lowest layer shown: drag up to cut away the bottom',
+  lmax: 'Highest layer shown: drag down to look inside the print',
+  mv: 'Step through the moves of the top layer shown',
+  playBtn: 'Play the print move by move',
+  'tab-summary': 'Time, filament and layers at a glance',
+  'tab-checks': 'Problems and warnings found in this file',
+  'tab-tools': 'Each head: its filament, temperatures and how much it prints',
+  'tab-code': 'The G-code lines behind the move you\'re on',
+  'tab-muddle': 'Muddle this print and watch it change live',
+  codePrevSwap: 'Jump to the previous tool swap',
+  codeNextSwap: 'Jump to the next tool swap',
+  '#cmdDetails > summary': 'Every command this file uses, and whether the U1 knows it',
+  mToggle: 'Switch between the muddled preview and the original print',
+  'label:has(#mProg)': 'Let the jitter change with height, set by points at chosen layers',
+  mRampChart: 'The jitter at each layer. The dashed line is the top layer shown in 3D',
+  mRampAdd: 'Add a point at the top layer shown in 3D. Move the layer slider first to pick the height',
+  mJitter: 'How messy: 0 is the clean print, 1% is the most the website goes',
+  mShift: 'How far moves slide sideways at full jitter',
+  mReach: 'How far along the path a move can swap places. 1 is the website\'s',
+  mSeed: 'The random pattern. The same seed and settings always give the same result',
+  mSeedNew: 'Pick a random seed: a different nest with the same settings',
+  mDir: 'Which way moves slide when they shift',
+  mExtrude: 'How much plastic each moved line lays',
+  'label:has(#mSkirt)': 'Muddle the skirt or brim too. Usually best left clean, for adhesion',
+  mSave: 'Save this muddled print in the U1 jobs folder',
+  mReset: 'Put every muddle setting back to the website\'s',
+};
+Object.entries(TIPS).forEach(([k, text]) => {
+  let els = [];
+  try { els = /^[\w-]+$/.test(k) ? [$(k)].filter(Boolean) : Array.from(document.querySelectorAll(k)); } catch (e) {}
+  els.forEach(el => { if (!el.title) el.title = text; });
+});
+(() => {
+  const tip = document.createElement('div'); tip.className = 'tip'; tip.setAttribute('role', 'tooltip'); document.body.appendChild(tip);
+  let shown = null, timer = 0;
+  const hide = () => { clearTimeout(timer); tip.classList.remove('on'); shown = null; };
+  const show = (el) => {
+    const text = el.dataset.tip; if (!text) return;
+    tip.textContent = text; tip.classList.add('on'); shown = el;
+    const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect(), m = 6;
+    let x = r.left + r.width / 2 - t.width / 2, y = r.bottom + m;
+    if (y + t.height > innerHeight - 4) y = r.top - t.height - m;
+    if (el.id === 'gl') { x = r.left + 10; y = r.top + 10; }
+    tip.style.left = Math.max(4, Math.min(innerWidth - t.width - 4, x)) + 'px'; tip.style.top = Math.max(4, y) + 'px';
+  };
+  // the browser's own tooltip would show too: move each title into data-tip as the pointer reaches it
+  const target = (n) => { const el = n && n.closest && n.closest('[title], [data-tip]'); if (el && el.title) { el.dataset.tip = el.title; el.removeAttribute('title'); } return el; };
+  document.addEventListener('pointerover', (e) => {
+    const el = target(e.target); if (el === shown) return;
+    hide(); if (el) timer = setTimeout(() => show(el), el.id === 'gl' ? 900 : 350);
+  });
+  document.addEventListener('pointerout', (e) => { if (!e.relatedTarget || target(e.relatedTarget) !== shown) hide(); });
+  document.addEventListener('pointerdown', hide, true);
+  document.addEventListener('wheel', hide, { passive: true, capture: true });
+  addEventListener('scroll', hide, true);
+  document.addEventListener('focusin', (e) => { const el = target(e.target); hide(); if (el && e.target.matches(':focus-visible')) show(el); });
+  document.addEventListener('focusout', hide);
+  // a control whose tip changes later (it sets title again) picks the new text up the next time
+  new MutationObserver((list) => list.forEach(m => { const el = m.target; if (el.title) { el.dataset.tip = el.title; el.removeAttribute('title'); if (el === shown) show(el); } }))
+    .observe(document.body, { attributes: true, attributeFilter: ['title'], subtree: true });
+})();
 
 // ---------- boot ----------
 // The calibration page is served by the launcher only, so only offer it there.

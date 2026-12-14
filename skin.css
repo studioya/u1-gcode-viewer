@@ -96,7 +96,8 @@ dialog.send { padding: 26px 22px 20px; }
 td, .cmds td { background: var(--hand) left bottom / 100% 4px no-repeat; padding: 9px 8px; }
 th { font: 400 12px/1.3 var(--f-mono); text-transform: none; letter-spacing: 0; color: var(--ink-muted); border-bottom: 0; background: var(--hand-strong) left bottom / 100% 4px no-repeat; }
 .tabs { background: var(--hand) left bottom / 100% 4px no-repeat; gap: 6px; }
-.tabs button { font: 400 18px/1.2 var(--f-body); color: var(--ink-muted); padding: 10px 12px; white-space: nowrap; }
+.tabs button { font: 400 17px/1.2 var(--f-body); color: var(--ink-muted); padding: 10px 4px; white-space: nowrap; }
+.side .tabs { gap: 0; scrollbar-width: none; } /* all five side tabs fit, with no scrollbar to appear and vanish */
 .tabs button[aria-selected="true"] { color: var(--ink); border-bottom: 2px solid var(--ink); }
 
 /* ---------- buttons: Garamond, ink ---------- */
