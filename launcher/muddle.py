@@ -157,6 +157,8 @@ def respace(P, sp):
 
 # ---------- the muddle, as the engine's createReel() and muddle() ----------
 def muddle(mp, j, maxJ, XY, reach, seed, direction):
+    """j: the jitter, or a function of the layer (counted from 0) giving each layer's jitter, for a progressive muddle."""
+    jl = j if callable(j) else (lambda l: j)
     s = int(seed) or 7
     s2 = ((int(seed) or 7) * 48271 + 12345) % MOD or 1
 
@@ -166,9 +168,9 @@ def muddle(mp, j, maxJ, XY, reach, seed, direction):
     def rnd2():
         nonlocal s2; s2 = s2 * 16807 % MOD; return s2 / MOD
 
-    A = XY * j / maxJ; order = []; i = 0; n_all = len(mp)
+    order = []; i = 0; n_all = len(mp)
     while i < n_all:
-        l = mp[i]['l']; jj = i
+        l = mp[i]['l']; jj = i; j = jl(l); A = XY * j / maxJ
         while jj < n_all and mp[jj]['l'] == l: jj += 1
         n = jj - i; g = 0; K = []; R = []; G = []; DX = []; DY = []
         for t in range(n):
@@ -236,6 +238,8 @@ def main(argv=None):
     j = ap.add_mutually_exclusive_group(required=True)
     j.add_argument('--jitter', type=float, help='the jitter in percent, as the gauge reads (0.3 = 0.3%%)')
     j.add_argument('--share', type=float, help='the jitter as the gauge\'s position, 0 to 1 of the max jitter')
+    j.add_argument('--ramp', help='a progressive muddle: points LAYER:JITTER, like "20:0,200:0.8,300:0" (layers counted from 1, '
+                   'jitter in percent). The jitter changes evenly from point to point; below the first and above the last it stays.')
     j.add_argument('--stop', type=int, help='a stop of the preset\'s route, counted from 1: its jitter')
     ap.add_argument('--preset', help='a Reel Studio preset (presets/*.json): its scene settings (and route, for --stop)')
     ap.add_argument('--max-jitter', type=float, help='the gauge\'s top in percent (site 1, or the preset\'s)')
@@ -279,11 +283,38 @@ def main(argv=None):
         share = float(route[a.stop - 1][2]); at = float(route[a.stop - 1][1])
     elif a.share is not None:
         share = a.share; at = None
+    elif a.ramp:
+        try:
+            rpts = sorted(((int(q.split(':')[0]), float(q.split(':')[1])) for q in a.ramp.replace(' ', '').split(',') if q), key=lambda q: q[0])
+        except (ValueError, IndexError):
+            raise Fail('--ramp takes points like 20:0,200:0.8 (layer:jitter in percent)')
+        if not rpts: raise Fail('--ramp needs at least one point')
+        if min(q[1] for q in rpts) < 0: raise Fail('the jitter can\'t be below 0')
+        share = max(q[1] for q in rpts) / 100 / maxJ; at = None
     else:
         share = a.jitter / 100 / maxJ; at = None
     if share < 0: raise Fail('the jitter can\'t be below 0')
     jit = jround(share * maxJ / 1e-6) * 1e-6          # the engine's exact frames step the jitter by 0.0001%
     share_eff = jit / maxJ
+    ramp = None
+    if a.ramp:
+        at_layer = {}
+        to_jit = lambda pct: jround(pct / 100 / maxJ * maxJ / 1e-6) * 1e-6
+
+        def jit_of(l):                                # l counted from 0, as the layer markers come
+            if l not in at_layer:
+                L = l + 1; k = -1
+                for i_, q in enumerate(rpts):
+                    if q[0] <= L: k = i_
+                if k < 0: pct = rpts[0][1]
+                elif k == len(rpts) - 1: pct = rpts[-1][1]
+                else:
+                    (L0, p0), (L1, p1) = rpts[k], rpts[k + 1]
+                    pct = p0 + (p1 - p0) * (L - L0) / (L1 - L0)
+                at_layer[l] = to_jit(pct)
+            return at_layer[l]
+        ramp = ([(L, to_jit(pct)) for L, pct in rpts], jit_of)
+        ramp_txt = ', '.join(f'{num(jj * 100, 4)}% at layer {L}' for L, jj in ramp[0])
     thin = a.thin if a.thin is not None else float(look.get('beadThin', 0) or 0)
     thin_f = 1 - max(0, min(.9, thin)) * max(0, min(1, share_eff))
     direction = 'random' if cfg['muddleDir'] == 'random' else ('gh' if cfg['muddleDir'] == 'gh' else 'diagonal')
@@ -297,7 +328,7 @@ def main(argv=None):
     recs = D['recs']
     pts = [r for r in recs if cfg.get('skirt') or not r['f']]
     mp = respace(pts, max(.05, float(cfg['spacing']))) if float(cfg['spacing']) > 0 else [dict(p, src=p, xo=p['x'], yo=p['y'], zo=p['z']) for p in pts]
-    order = muddle(mp, jit, maxJ, float(cfg['jitterMM']), float(cfg['reach']), cfg['seed'], direction)
+    order = muddle(mp, ramp[1] if ramp else jit, maxJ, float(cfg['jitterMM']), float(cfg['reach']), cfg['seed'], direction)
 
     own_lines = {r['li'] for r in pts}       # the slicer's moves the muddle rewrites (spacing can fold some into their neighbours)
     slots = {}                               # an original line -> the slots (places in the muddled sequence) it holds
@@ -321,7 +352,8 @@ def main(argv=None):
             if L.upper() == 'Y': cy = float(v)
             if L.upper() == 'F': cf = float(v)
 
-    head = (f'; G-code muddler: jitter {num(jit * 100, 4)}% ({num(share_eff, 3)} of the {num(maxJ * 100, 3)}% gauge), shift up to '
+    head = (f'; G-code muddler: jitter {"up to " if ramp else ""}{num(jit * 100, 4)}% ({num(share_eff, 3)} of the {num(maxJ * 100, 3)}% gauge)'
+            f'{" changing with the layers: " + ramp_txt if ramp else ""}, shift up to '
             f'{num(float(cfg["jitterMM"]) * share_eff, 3)}mm, reach {num(float(cfg["reach"]), 3)}, seed {cfg["seed"]}, {cfg["muddleDir"]}, '
             f'spacing {num(float(cfg["spacing"]), 3) + "mm" if float(cfg["spacing"]) > 0 else "as sliced"}, extrude {a.extrude}'
             f'{", beads " + num((1 - thin_f) * 100, 1) + "% thinner" if thin_f < 1 else ""}; from {os.path.basename(a.gcode)}'
@@ -411,6 +443,8 @@ def main(argv=None):
            'bed_check': ('inside' if inside else 'off the bed') if area else 'no printable area in the file',
            'printable_area': f'{area[0]:g} {area[1]:g} {area[2]:g} {area[3]:g}' if area else ''}
     if pname: rep['preset'] = pname + (f' stop {a.stop}' if a.stop else '')
+    if ramp:
+        rep['ramp'] = ' '.join(f'{L}:{num(jj * 100, 4)}' for L, jj in ramp[0])
     if head_at is not None:
         e0 = eol_of(lines[first])
         out.insert(head_at, ''.join(f'; muddle_{k} = {v}{e0}' for k, v in rep.items()))
@@ -418,7 +452,8 @@ def main(argv=None):
     dst = a.out
     if not dst:
         stem = os.path.splitext(os.path.basename(a.gcode))[0]
-        dst = os.path.join(os.path.dirname(os.path.abspath(a.gcode)), f'{stem} muddled j{num(jit * 100, 4)} s{cfg["seed"]}.gcode')
+        jtag = ' '.join(f'L{L}j{num(jj * 100, 4)}' for L, jj in ramp[0]) if ramp else 'j' + num(jit * 100, 4)
+        dst = os.path.join(os.path.dirname(os.path.abspath(a.gcode)), f'{stem} muddled {jtag} s{cfg["seed"]}.gcode')
     base, ext = os.path.splitext(dst); k = 2
     if os.path.abspath(dst) == os.path.abspath(a.gcode): raise Fail('the output would overwrite the source')
     if os.path.exists(dst):            # never overwrite: a new version gets a new name, as the U1 viewer needs
@@ -435,7 +470,8 @@ def main(argv=None):
     print(f'  from      {os.path.basename(a.gcode)}: {D["layers"]} layers, {len(mp):,} moves muddled'
           f'{" (skirt as sliced)" if not cfg.get("skirt") else ""}')
     print(f'  jitter    {num(jit * 100, 4)}% ({num(share_eff, 3)} of the {num(maxJ * 100, 3)}% gauge), shift up to ±{num(float(cfg["jitterMM"]) * share_eff, 3)}mm, '
-          f'reach {num(float(cfg["reach"]), 3)}, seed {cfg["seed"]}, {cfg["muddleDir"]}, '
+ f'reach {num(float(cfg["reach"]), 3)}, seed {cfg["seed"]}, {cfg["muddleDir"]}, '
+          + (f'changing with the layers: {ramp_txt}, ' if ramp else '') +
           f'{"spacing " + num(float(cfg["spacing"]), 3) + "mm" if float(cfg["spacing"]) > 0 else "spacing as sliced"}'
           + (f'; at stop {a.stop} the reel shows the print {round(at * 100)}% done, this file prints all of it' if at is not None else ''))
     print(f'  plastic   {a.extrude}' + (f', beads {num((1 - thin_f) * 100, 1)}% thinner' if thin_f < 1 else '') +
