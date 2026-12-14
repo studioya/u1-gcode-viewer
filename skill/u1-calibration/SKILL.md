@@ -44,6 +44,14 @@ Tests, in the order to run them per filament: `temp_tower`, `max_flow`, `pressur
 
 `generate` writes the file into the U1 jobs folder and returns its name. Then **open it in the viewer with the open-u1-viewer skill**, as with any G-code. Never send it to the printer unless Yarden asks.
 
+## Building or changing a test: three rules
+
+These come from a mistake on 2026-12-14. The flow test had a fine pass and no coarse pass, and it was centred on a value from a broken older test. Yarden's picks walked 1.00, 0.96, 0.92, costing three prints, even though the research had described Orca's two-pass method.
+
+1. **Copy a proven procedure.** Build every test from a named reference (Orca's calibration pages and source, Ellis' Print Tuning Guide, Klipper's docs) and match it step by step: the passes, ranges, step sizes, speeds and how the result is read. Write the reference in the test's comment, and explain any departure from it in the code and to Yarden before he prints it. Re-read the research notes (`reports/Calibration print best practice.md`) for that test first.
+2. **Check readability before printing.** For each test, ask whether neighbouring steps can be told apart by eye on this filament (light or glossy colours hide flow and stringing). If not, use bigger steps, a coarse pass first, or a reading aid in the notes (marker on flow pads, raking light, snapping). Never narrow a range around a value that came from a retired test design or from an edge pick.
+3. **Watch for a walking result.** If a pick lands on the edge of its range twice in a row on the same side, stop. Question the test (the step size, the centre, whether it can show a difference at all) and tell Yarden before he prints again. Don't just move the range again.
+
 ## Plates
 
 A plate holds up to four filament prints of one material, printed one object after another (each finished before the next starts), so heads swap only between objects. `--plan` checks the layout without writing a file. The planner uses Orca's U1 by-object rules: prints at least 72.5mm apart, and prints taller than the 26mm gantry rod keep a Y band to themselves (tallest last). Four of any one test fit for every material, except the max-flow comb (one per plate); on a plate of two or more, use the 60mm shrink frame (the CLI does this itself). One head can't print two different filaments on a plate; if a filament isn't in the head it's assigned to, the result says to load it first. Pass that on. Each print on a plate gets its own history entry, recorded as usual.
