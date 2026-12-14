@@ -216,6 +216,8 @@ dialog.send .status a { color: inherit; font-weight: 600; }
 dialog.send .prog { width: 100%; background: var(--chip); }
 dialog.send .prog i { background: var(--accent); }
 .heads { display: flex; flex-direction: column; gap: 8px; }
+.heads .msg { font-size: 12.5px; border-radius: 8px; padding: 8px 10px; margin: 0; background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.heads .btn { align-self: flex-start; text-align: left; }
 .headpick { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 13px; }
 .headpick select { border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 6px 9px; font: 13px var(--f-mono); }
 .mud .field { display: flex; flex-direction: column; gap: 4px; }
@@ -1688,7 +1690,11 @@ async function loadCalHeads() {
   try {
     const r = await fetch('api/cal/state', { headers: { 'X-U1-Cal': '1' }, cache: 'no-store' }); if (!r.ok) return;
     const st = await r.json(), H = st.heads || {}, F = st.filaments || {};
-    const next = [1, 2, 3, 4].map(h => { const f = H[h] && F[H[h]]; return f ? Object.assign({}, f.effective || {}, { id: H[h], name: f.name, material: String(f.material || '').toUpperCase(), colour: f.colour }) : null; });
+    const next = [1, 2, 3, 4].map(h => {
+      const f = H[h] && F[H[h]]; if (!f) return null;
+      const known = {}; Object.entries(f.values || {}).forEach(([k, v]) => { if (v && v.value !== null && v.value !== undefined) known[k] = v.value; });
+      return Object.assign({}, f.effective || {}, { id: H[h], name: f.name, material: String(f.material || '').toUpperCase(), colour: f.colour, known });
+    });
     const changed = JSON.stringify(next) !== JSON.stringify(calHeads);
     calHeads = next;
     if (changed) refreshMaterials();
@@ -1974,10 +1980,15 @@ function renderTools() {
   const used = D.tools.filter(t => t.segs > 0 || t.tcount > 0).map(t => t.t).filter(t => t < 4);
   let html = '';
   if (used.length) {
-    html += `<div class="heads"><h3>Print on head</h3><p class="note">Pick the head for each tool. The file is rewritten to match: its tool changes, that head's temperatures and the U1's start-up steps. Send to printer and Muddle then use the changed file.</p>`;
+    html += `<div class="heads"><h3>Print on head</h3><p class="note">Pick the head for each tool. The file is rewritten to match: its tool changes and the U1's start-up steps, and the tool takes on the filament in that head, as Calibration has it: temperatures, fan, flow, retraction, pressure advance and max flow. Send to printer and Muddle then use the changed file.</p>`;
     used.forEach(t => {
       html += `<label class="field headpick"><span>T${t} prints on</span><select data-remap="${t}" title="Which of the U1's four heads prints what the slicer made for T${t}. Picking a head another tool uses swaps the two">`
         + [0, 1, 2, 3].map(h => `<option value="${h}"${h === t ? ' selected' : ''}>T${h} · head ${h + 1}${calHeads ? ' · ' + esc(calHeads[h] ? `${calHeads[h].name} (${calHeads[h].material})` : 'empty') : ''}</option>`).join('') + '</select></label>';
+    });
+    const nd = (mud.on && mud.doc) || cur;
+    if (nd && nd.filNote && nd.filNote.length) html += `<p class="msg ok">${nd.filNote.map(esc).join('<br>')}</p>`;
+    used.filter(t => loadedIn(t)).forEach(t => {
+      html += `<button class="btn small" type="button" data-applyfil="${t}" title="Rewrite T${t}'s temperatures, fan, flow, retraction and pressure advance with the values Calibration has for ${esc(loadedIn(t).name)}">Use head ${t + 1}'s filament for T${t}: ${esc(loadedIn(t).name)}</button>`;
     });
     html += '</div>';
   }
@@ -2004,6 +2015,7 @@ function renderTools() {
   html += `</div><p class="note">Flow is in mm³/s. The U1 hotend tops out at 32 mm³/s.</p>`;
   $('p-tools').innerHTML = html;
   $('p-tools').querySelectorAll('[data-remap]').forEach(sel => sel.addEventListener('change', () => remapCurrent(+sel.dataset.remap, +sel.value)));
+  $('p-tools').querySelectorAll('[data-applyfil]').forEach(b => b.addEventListener('click', () => applyHeadFilament(+b.dataset.applyfil)));
 }
 
 // ---------- commands ----------
@@ -2900,21 +2912,173 @@ function remapGcode(text, map) {  // map[old tool] = new head, a permutation of 
     return c === code ? line : c + rest;
   });
 }
+// ---------- giving a tool the filament of its head ----------
+// Moving a print to a head means printing it with that head's filament, as Calibration has it. For the tool t this
+// rewrites: nozzle temperatures (first layer and the rest, and the other hot set-points by the same difference),
+// the bed (a single-tool print changing material), the part fan, the flow (E of printing moves), retraction length
+// and speed, pressure advance, and a speed cap where the new filament's max volumetric flow is lower. With the same
+// material only the values Calibration measured replace the slicer's; a new material brings all its values. The
+// header's per-filament lists follow, and a first line says what was done.
+const PLATE_KEYS = { 'cool plate': 'cool_plate_temp', 'engineering plate': 'eng_plate_temp', 'high temp plate': 'hot_plate_temp', 'textured pei plate': 'textured_plate_temp', 'smooth pei plate': 'hot_plate_temp' };
+function applyFilament(text, t, fil, single) {
+  const lines = text.split('\n'), cfg = {};
+  for (const l of lines) { if (l.startsWith('; ')) { const k = l.indexOf(' = '); if (k > 2) { const key = l.slice(2, k); if (!(key in cfg)) cfg[key] = l.slice(k + 3).replace(/\r$/, ''); } } }
+  const list = (key) => { const v = cfg[key]; return v === undefined ? [] : v.split(/;|,\s*/).map(x => x.replace(/^"|"$/g, '')); };
+  const at = (key) => { const a = list(key); return a[t] !== undefined ? a[t] : a.length === 1 ? a[0] : undefined; };
+  const n = (x) => { const v = parseFloat(x); return isFinite(v) ? v : NaN; };
+  const fileMat = String(at('filament_type') || '').toUpperCase(), sameMat = !!fileMat && fileMat === fil.material;
+  const known = fil.known || {};
+  const use = (k) => (sameMat ? k in known : fil[k] !== undefined && fil[k] !== null) && isFinite(n(sameMat ? known[k] : fil[k]));
+  const nv = (k) => n(sameMat ? known[k] : fil[k]);
+  const bedKey = PLATE_KEYS[String(cfg.curr_bed_type || '').toLowerCase()];
+  const old = { print: n(at('nozzle_temperature')), first: n(at('nozzle_temperature_initial_layer')), flow: n(at('filament_flow_ratio')),
+    mvs: n(at('filament_max_volumetric_speed')), fan: n(at('fan_max_speed')), retract: n(at('filament_retraction_length')) || n(at('retraction_length')),
+    rspeed: n(at('filament_retraction_speed')) || n(at('retraction_speed')), pa: n(at('pressure_advance')), dia: n(at('filament_diameter')) || 1.75 };
+  const nw = {};
+  if (use('nozzle_temp')) { nw.print = nv('nozzle_temp'); nw.first = n(fil.first_layer_temp) || nw.print; }
+  if (single && !sameMat && isFinite(n(fil.bed_temp))) nw.bed = n(fil.bed_temp);
+  if (use('fan') && old.fan > 0) nw.fan = nv('fan');
+  if (use('flow_ratio') && old.flow > 0) nw.flow = nv('flow_ratio');
+  if (use('retraction_length') && old.retract > 0) nw.retract = nv('retraction_length');
+  if (use('retraction_speed')) nw.rspeed = nv('retraction_speed');
+  if (use('pressure_advance')) nw.pa = nv('pressure_advance');
+  if (use('max_volumetric') && !(nv('max_volumetric') >= old.mvs)) nw.mvs = nv('max_volumetric');
+  const area = Math.PI * old.dia * old.dia / 4, hasPA = lines.some(l => /^\s*SET_PRESSURE_ADVANCE\b/.test(l));
+  let tool = -1, layer = 0, rel = cfg.use_relative_e_distances === '1', x = 0, y = 0, fileF = 0, outF = 0, capped = 0;
+  const fx = (v, d) => String(+v.toFixed(d));
+  const out = [];
+  for (const raw of lines) {
+    const cr = raw.endsWith('\r') ? '\r' : '', line = cr ? raw.slice(0, -1) : raw;
+    if (line.startsWith(';LAYER_CHANGE') || line.startsWith(';LAYER:')) {
+      layer++;
+      // the slice had one temperature for every layer, so it never changes it after the first: the new filament does
+      if (layer === 2 && tool === t && isFinite(nw.print) && nw.first !== nw.print && old.first === old.print) {
+        out.push(raw, `M104 S${Math.round(nw.print)} ; ${fil.name} after the first layer${cr}`); continue;
+      }
+    }
+    const sc = line.indexOf(';'), code = (sc >= 0 ? line.slice(0, sc) : line), rest = sc >= 0 ? line.slice(sc) : '';
+    const c = code.trim();
+    if (!c) { out.push(raw); continue; }
+    const U = c.toUpperCase();
+    let nc = null;
+    const tm = /^T(\d+)$/.exec(U);
+    if (tm) {
+      tool = +tm[1]; out.push(raw);
+      if (tool === t && isFinite(nw.pa) && !hasPA) out.push(`SET_PRESSURE_ADVANCE ADVANCE=${fx(nw.pa, 4)} ; pressure advance of ${fil.name}${cr}`);
+      continue;
+    }
+    if (U.startsWith('M83')) rel = true; else if (U.startsWith('M82')) rel = false;
+    if (/^M10[49]\b/.test(U) && isFinite(nw.print)) {
+      const tt = /\sT(\d+)\b/.exec(c), target = tt ? +tt[1] : tool, sm = /\sS(\d+(?:\.\d+)?)/.exec(c);
+      if (target === t && sm) {
+        const s = +sm[1]; let ns = s;
+        if (s > 0 && layer <= 1 && s === old.first) ns = nw.first;
+        else if (s > 0 && s === old.print) ns = nw.print;
+        else if (s >= 150 && isFinite(old.print)) ns = s + (nw.print - old.print);
+        if (ns !== s) nc = c.replace(/(\sS)\d+(?:\.\d+)?/, `$1${Math.round(ns)}`);
+      }
+    } else if (/^M1(40|90)\b/.test(U) && isFinite(nw.bed)) {
+      const sm = /\sS(\d+(?:\.\d+)?)/.exec(c);
+      if (sm && +sm[1] > 0) nc = c.replace(/(\sS)\d+(?:\.\d+)?/, `$1${Math.round(nw.bed)}`);
+    } else if (/^M106\b/.test(U) && !/\sP\d/.test(U) && tool === t && isFinite(nw.fan)) {
+      const sm = /\sS(\d+(?:\.\d+)?)/.exec(c);
+      if (sm) nc = c.replace(/(\sS)\d+(?:\.\d+)?/, `$1${Math.min(255, Math.round(+sm[1] * nw.fan / old.fan))}`);
+    } else if (/^SET_PRESSURE_ADVANCE\b/.test(U) && tool === t && isFinite(nw.pa)) {
+      nc = c.replace(/ADVANCE=[\d.]+/i, `ADVANCE=${fx(nw.pa, 4)}`);
+    } else if (/^G[01]\b/.test(U)) {
+      const w = {}; c.replace(/([XYZEF])(-?\d*\.?\d+)/gi, (_, L, v) => { w[L.toUpperCase()] = v; return _; });
+      if (w.F !== undefined) fileF = +w.F;
+      const nx = w.X !== undefined ? +w.X : x, ny = w.Y !== undefined ? +w.Y : y, len = Math.hypot(nx - x, ny - y);
+      x = nx; y = ny;
+      let e = w.E !== undefined ? +w.E : null, wantF = fileF, ch = false;
+      if (tool === t && rel && e !== null) {
+        const xy = w.X !== undefined || w.Y !== undefined;
+        if ((!xy || e < 0) && isFinite(nw.retract)) { e = e * nw.retract / old.retract; ch = true; }
+        if (!xy && isFinite(nw.rspeed)) wantF = nw.rspeed * 60;
+        if (xy && e > 0) {
+          if (isFinite(nw.flow)) { e = e * nw.flow / old.flow; ch = true; }
+          if (isFinite(nw.mvs) && len > 0.05 && fileF > 0) { const flow = e * area / len * fileF / 60; if (flow > nw.mvs) { wantF = Math.floor(fileF * nw.mvs / flow); capped++; } }
+        }
+      }
+      // the printer's speed after this line must be wantF: say so only where it differs from what it would be
+      const fNeeded = w.F !== undefined ? wantF !== +w.F : wantF !== outF;
+      if (ch || fNeeded) {
+        let s2 = c;
+        if (ch) s2 = s2.replace(/(E)-?\d*\.?\d+/i, `$1${fx(e, 5)}`);
+        if (fNeeded) s2 = w.F !== undefined ? s2.replace(/(F)\d*\.?\d+/i, `$1${fx(wantF, 2)}`) : `${s2} F${fx(wantF, 2)}`;
+        if (s2 !== c) nc = s2;
+      }
+      outF = wantF;
+    }
+    if (nc !== null) out.push(code.replace(c, nc) + rest + cr); else out.push(raw);
+  }
+  // the header names the new filament and its values
+  const setList = { filament_type: fil.material, filament_settings_id: `"${fil.name}"`, filament_colour: fil.colour,
+    nozzle_temperature: nw.print, nozzle_temperature_initial_layer: nw.first, filament_flow_ratio: nw.flow, filament_max_volumetric_speed: nw.mvs,
+    pressure_advance: nw.pa, retraction_length: nw.retract };
+  if (single) Object.assign(setList, { fan_max_speed: nw.fan }, bedKey && isFinite(nw.bed) ? { [bedKey]: nw.bed, [bedKey + '_initial_layer']: nw.bed } : {});
+  for (let i = 0; i < out.length; i++) {
+    const l = out[i]; if (!l.startsWith('; ')) continue;
+    const k = l.indexOf(' = '), key = k > 2 ? l.slice(2, k) : '';
+    if (!(key in setList) || setList[key] === undefined || (typeof setList[key] === 'number' && !isFinite(setList[key]))) continue;
+    const cr = l.endsWith('\r') ? '\r' : '', val = l.slice(k + 3, l.length - cr.length), v = String(setList[key]);
+    const sep = val.includes(';') ? ';' : val.includes(', ') ? ', ' : val.includes(',') ? ',' : null;
+    if (!sep) { out[i] = l.slice(0, k + 3) + v + cr; continue; }
+    const a = val.split(sep); if (a[t] === undefined) continue; a[t] = v; out[i] = l.slice(0, k + 3) + a.join(sep) + cr;
+  }
+  const said = [];
+  if (isFinite(nw.print)) said.push(`nozzle ${nw.print} °C${nw.first !== nw.print ? ` (first layer ${nw.first} °C)` : ''}`);
+  if (isFinite(nw.bed)) said.push(`bed ${nw.bed} °C`);
+  if (isFinite(nw.fan)) said.push(`fan ${nw.fan}%`);
+  if (isFinite(nw.flow)) said.push(`flow ${nw.flow}`);
+  if (isFinite(nw.retract)) said.push(`retraction ${nw.retract} mm`);
+  if (isFinite(nw.pa)) said.push(`pressure advance ${nw.pa}`);
+  if (isFinite(nw.mvs)) said.push(`max flow ${nw.mvs} mm³/s${capped ? ` (${capped} moves slowed)` : ''}`);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const note = `; U1 viewer: T${t} prints ${fil.name} (${fil.material}) from Calibration${said.length ? ': ' + said.join(', ') : ''}${sameMat ? '' : `; sliced for ${fileMat || 'another material'}`}`;
+  return { text: note + eol + out.join('\n'), said, sameMat, fileMat };
+}
+
+// move tool `from` to head `to` (swapping with whatever used that head), and give each moved tool its head's filament
 async function remapCurrent(from, to) {
   const doc = cur; if (!doc || !doc.blob || from === to) return;
+  await loadCalHeads();  // what's in the heads now
   const map = [0, 1, 2, 3]; map[from] = to; map[to] = from;  // swap the two heads
   const text = await doc.blob.text();
   if (cur !== doc) return;
-  const out = remapGcode(text, map);
+  let out = remapGcode(text, map);
   const usedNow = D.tools.filter(t => t.segs > 0).map(t => t.t);
+  const notes = [];
+  usedNow.forEach(u => {
+    const h = map[u]; if (h === u || h > 3) return;
+    const fil = loadedIn(h);
+    if (!fil) { notes.push(`T${h}: head ${h + 1} is empty in Calibration, so the slicer's settings stay.`); return; }
+    const r = applyFilament(out, h, fil, usedNow.length === 1); out = r.text;
+    notes.push(`T${h} now prints ${fil.name} (${fil.material})${r.said.length ? ': ' + r.said.join(', ') : ''}.${r.sameMat ? '' : ` It was sliced for ${r.fileMat || 'another material'}: layer heights, widths and speeds stay as sliced.`}`);
+  });
   const stem = doc.name.replace(/\.(gcode|gco|g)$/i, '').replace(/ on T\d$/, '');
   const name = `${stem}${usedNow.length === 1 ? ` on T${map[usedNow[0]]}` : ` T${from}toT${to}`}.gcode`;
+  replaceDoc(doc, out, name, notes);
+  pageLog(`moved to another head: ${stem} T${from} -> T${to}, now ${name}. ${notes.join(' ')}`);
+}
+// give tool t the filament in its own head, without moving it
+async function applyHeadFilament(t) {
+  const doc = cur; if (!doc || !doc.blob) return;
+  await loadCalHeads();
+  const fil = loadedIn(t); if (!fil || cur !== doc) return;
+  const usedNow = D.tools.filter(x => x.segs > 0).map(x => x.t);
+  const r = applyFilament(await doc.blob.text(), t, fil, usedNow.length === 1);
+  if (cur !== doc) return;
+  replaceDoc(doc, r.text, doc.name, [`T${t} now prints ${fil.name} (${fil.material})${r.said.length ? ': ' + r.said.join(', ') : ': Calibration has no measured values that differ'}.`]);
+  pageLog(`head filament applied: ${doc.name} T${t} ${fil.name}`);
+}
+function replaceDoc(doc, text, name, notes) {
   stopPreview(false);
   saveView(doc);
   if (doc.worker) { doc.worker.terminate(); doc.worker = null; }
-  doc.kind = 'local'; doc.name = name; doc.blob = new File([out], name, { type: 'text/plain' }); doc.sig = 'remap-' + Date.now(); doc.D = null; doc.err = '';
+  doc.kind = 'local'; doc.name = name; doc.blob = new File([text], name, { type: 'text/plain' }); doc.sig = 'edit-' + Date.now(); doc.D = null; doc.err = '';
+  doc.filNote = notes;
   idb.put(doc.id, doc.blob);
-  pageLog(`moved to another head: ${stem} T${from} -> T${to}, now ${name}`);
   activate(doc); parse(doc); flash(doc); saveDocs();
 }
 
