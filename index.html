@@ -220,6 +220,10 @@ dialog.send .prog i { background: var(--accent); }
 .heads .btn { align-self: flex-start; text-align: left; }
 .headpick { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 13px; }
 .headpick select { border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 6px 9px; font: 13px var(--f-mono); }
+.heatkey { position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 999px; background: rgba(20,22,25,.82); color: var(--stage-ink); font: 12px var(--f-mono); opacity: 0; transition: opacity .25s; pointer-events: none; }
+.heatkey.on { opacity: 1; }
+.heatkey i { width: 140px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, rgb(33,51,112), rgb(26,140,158), rgb(140,199,77), rgb(250,204,51), rgb(230,77,46)); }
+@media (prefers-reduced-motion: reduce) { .heatkey { transition: none; } }
 .mud .field { display: flex; flex-direction: column; gap: 4px; }
 .mud .field > span { font-size: 12.5px; font-weight: 500; display: flex; justify-content: space-between; gap: 8px; }
 .mud .field > span output { font: 500 13px var(--f-mono); }
@@ -367,6 +371,7 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
         <div class="legend" id="legend"></div>
         <div class="hud" id="hud" aria-live="polite"></div>
         <div class="banner" id="mudBanner" hidden>Muddled preview, not saved yet</div>
+        <div class="heatkey" id="heatKey" aria-hidden="true"><span>0%</span><i></i><span>1% jitter</span></div>
         <div class="banner" id="sampleBanner" hidden>No file open. Click Open G-code, or drop a .gcode file here.</div>
         <div class="drop" id="drop" hidden>Drop the G-code file to open it</div>
         <div class="loading" id="loading" hidden>
@@ -1392,6 +1397,7 @@ uniform int uFirst; uniform int uLast; uniform int uCur; uniform int uCurLayerSt
 uniform int uMode; uniform float uTravel; uniform float uDim;
 uniform vec3 uTool[32]; uniform float uToolOn[32]; uniform vec3 uType[24]; uniform float uTypeOn[24];
 uniform vec2 uSpeed; uniform vec2 uFlow;
+uniform float uHeat; uniform float uHeatJ[128]; uniform vec2 uHeatZ;
 out vec3 vCol; out float vS; out float vKind;
 vec3 ramp(float t){ t = clamp(t,0.,1.);
   vec3 c0=vec3(.13,.20,.44), c1=vec3(.10,.55,.62), c2=vec3(.55,.78,.30), c3=vec3(.98,.80,.20), c4=vec3(.90,.30,.18);
@@ -1420,6 +1426,11 @@ void main(){
   else if (uMode == 1) c = uType[ty];
   else if (uMode == 2) c = ramp((aSF.x - uSpeed.x) / max(uSpeed.y - uSpeed.x, 1.));
   else c = ramp((aSF.y * .01 - uFlow.x) / max(uFlow.y - uFlow.x, .01));
+  if (uHeat > 0. && kind < .5) {  // while the muddle is adjusted: each height in the colour of its jitter
+    float zz = clamp((aP1.z - uHeatZ.x) / max(uHeatZ.y - uHeatZ.x, .001), 0., 1.) * 127.;
+    int i0 = int(floor(zz)); int i1 = min(i0 + 1, 127);
+    c = mix(c, ramp(mix(uHeatJ[i0], uHeatJ[i1], zz - float(i0))), uHeat);
+  }
   if (uDim > .5 && id < uCurLayerStart && kind < .5) c = mix(c, vec3(.32,.33,.35), .62);
   if (id == uCur) c = vec3(1., .93, .55);
   vCol = c;
@@ -1474,7 +1485,8 @@ function buildScene() {
       uTravel: { value: state.travel ? 1 : 0 }, uDim: { value: state.dim ? 1 : 0 },
       uTool: { value: tc.arr }, uToolOn: { value: toolOn }, uType: { value: typeArr }, uTypeOn: { value: typeOn },
       uSpeed: { value: new THREE.Vector2(D.speedRange[0], Math.max(D.speedRange[1], D.speedRange[0] + 5)) },
-      uFlow: { value: new THREE.Vector2(D.flowRange[0], Math.max(D.flowRange[1], D.flowRange[0] + 0.5)) }
+      uFlow: { value: new THREE.Vector2(D.flowRange[0], Math.max(D.flowRange[1], D.flowRange[0] + 0.5)) },
+      uHeat: { value: heat.amount }, uHeatJ: { value: heat.j }, uHeatZ: { value: new THREE.Vector2(heat.z0, heat.z1) }
     }
   });
   pathMesh = new THREE.Mesh(geo, pathMat); pathMesh.frustumCulled = false; scene.add(pathMesh);
@@ -2729,6 +2741,7 @@ function stopPreview(redisplay) {
 }
 function request() {
   muddleLabels();
+  showHeat();
   if (!mud.on) return startPreview();
   mud.saved = ''; mud.err = '';
   try { localStorage.setItem(MUDDLE_KEY, JSON.stringify(muddleGet())); } catch (e) {}
@@ -2922,6 +2935,37 @@ function remapGcode(text, map) {  // map[old tool] = new head, a permutation of 
 // and speed, pressure advance, and a speed cap where the new filament's max volumetric flow is lower. With the same
 // material only the values Calibration measured replace the slicer's; a new material brings all its values. The
 // header's per-filament lists follow, and a first line says what was done.
+// ---------- the muddle on the print, while you adjust it ----------
+// As the jitter or the progressive points change, the print is tinted by how messy each height will be (blue 0%,
+// red 1%), so the chart can be read on the body; a moment after the last change the colours come back.
+const heat = { amount: 0, j: new Float32Array(128), z0: 0, z1: 1, target: 0, timer: 0, raf: 0 };
+function showHeat() {
+  const d = (mud.shown && mud.shown.D) || D; if (!d || !d.lZ) return;
+  const N = d.lStart.length - 1; if (N < 1) return;
+  heat.z0 = d.lZ[1] || 0; heat.z1 = Math.max(heat.z0 + 0.01, d.lZ[N] || 1);
+  const prog = $('mProg').checked && rampPts.length, flat = +$('mJitter').value || 0;
+  let L = 1;
+  for (let k = 0; k < 128; k++) {
+    const z = heat.z0 + (heat.z1 - heat.z0) * k / 127;
+    while (L < N && d.lZ[L + 1] <= z + 1e-6) L++;
+    heat.j[k] = Math.min(1, prog ? rampAt(rampPts, L) : flat);
+  }
+  heat.target = 0.85; $('heatKey').classList.add('on');
+  clearTimeout(heat.timer); heat.timer = setTimeout(() => { heat.target = 0; $('heatKey').classList.remove('on'); fadeHeat(); }, 1600);
+  fadeHeat();
+}
+function fadeHeat() {
+  cancelAnimationFrame(heat.raf);
+  const step = () => {
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    heat.amount = reduce ? heat.target : heat.amount + (heat.target - heat.amount) * 0.25;
+    if (Math.abs(heat.target - heat.amount) < 0.01) heat.amount = heat.target;
+    if (pathMat) { pathMat.uniforms.uHeat.value = heat.amount; pathMat.uniforms.uHeatZ.value.set(heat.z0, heat.z1); pathMat.uniforms.uHeatJ.value = heat.j; needsRender = true; }
+    if (heat.amount !== heat.target) heat.raf = requestAnimationFrame(step);
+  };
+  step();
+}
+
 const PLATE_KEYS = { 'cool plate': 'cool_plate_temp', 'engineering plate': 'eng_plate_temp', 'high temp plate': 'hot_plate_temp', 'textured pei plate': 'textured_plate_temp', 'smooth pei plate': 'hot_plate_temp' };
 function applyFilament(text, t, fil, single) {
   const lines = text.split('\n'), cfg = {};
