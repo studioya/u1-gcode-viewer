@@ -586,7 +586,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.relay_error(404, "The relay doesn't forward that request.")
         target = urllib.parse.urlsplit(self.headers.get("X-U1-Printer", ""))
         if target.scheme not in ("http", "https") or not target.hostname or not private_host(target.hostname):
-            return self.relay_error(400, "The printer's address must be on your own network, like 10.0.0.18.")
+            return self.relay_error(400, "The printer's address must be on your own network, like 192.168.1.50.")
         conn_cls = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
         conn = conn_cls(target.hostname, target.port, timeout=RELAY_TIMEOUT[method])
         try:
