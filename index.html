@@ -239,7 +239,7 @@ dialog.send .prog i { background: var(--accent); }
 .mud .mstate b { font-weight: 600; }
 .mud .ramp { display: flex; flex-direction: column; gap: 8px; }
 .mud .ramp[hidden] { display: none; }
-.mud .rchart { width: 100%; height: 150px; display: block; cursor: crosshair; touch-action: none; }
+.mud .rchart { width: 100%; height: 240px; display: block; cursor: crosshair; touch-action: none; }
 .mud .rrow { display: grid; grid-template-columns: auto 70px minmax(60px, 1fr) 52px auto; gap: 6px; align-items: center; font-size: 12.5px; }
 .mud .rrow input[type="number"] { width: 70px; padding: 4px 6px; }
 .mud .rrow output { font: 500 12.5px var(--f-mono); text-align: right; }
@@ -413,7 +413,7 @@ if (/[?&]skin=off\b/.test(location.search)) document.querySelectorAll('[data-ski
             <canvas id="mRampChart" class="rchart" aria-label="Jitter at each layer"></canvas>
             <div id="mRampRows"></div>
             <div class="row"><button class="btn small" type="button" id="mRampAdd">Add point</button></div>
-            <p class="hint">Drag the dots in the chart: sideways for the layer, up and down for the jitter. Double-click the chart to add a dot, double-click a dot to remove it. Each point sets the jitter at one layer. Between two points it changes evenly. Below the first point and above the last, it stays as that point's. Add point adds one at the top layer you're looking at.</p>
+            <p class="hint">The chart stands like the print, layer 1 at the bottom. Drag the dots: up and down for the layer, sideways for the jitter. Double-click the chart to add a dot, double-click a dot to remove it. Each point sets the jitter at one layer. Between two points it changes evenly. Below the first point and above the last, it stays as that point's. Add point adds one at the top layer you're looking at.</p>
           </div>
           <label class="field" id="mJitterField"><span>Jitter: how messy <output id="mJitterOut" for="mJitter">0.30%</output></span>
             <input type="range" id="mJitter" min="0" max="1" step="0.01" value="0.3">
@@ -2652,29 +2652,32 @@ function rampAt(pts, L) {  // as the muddler reads the points
   if (k === r.length - 1) return r[r.length - 1][1];
   return r[k][1] + (r[k + 1][1] - r[k][1]) * (L - r[k][0]) / (r[k + 1][0] - r[k][0]);
 }
+// The chart stands like the print: height is the layer (layer 1 at the bottom), across is the jitter.
 function drawRamp() {
   const cv = $('mRampChart'); if (!cv || $('mRamp').hidden || !rampPts.length) return;
   const w = cv.clientWidth, h = cv.clientHeight; if (!w) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1); cv.width = w * dpr; cv.height = h * dpr;
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-  const N = mudLayers(), padL = 34, padB = 16, cw = w - padL - 6, ch = h - padB - 8;
-  const X = (L) => padL + (N > 1 ? (L - 1) / (N - 1) : 0) * cw, Y = (j) => 8 + ch - Math.min(1, j) * ch;
-  cv.geo = { padL, cw, ch, N, X, Y };
+  const N = mudLayers(), padL = 58, padR = 12, padT = 10, padB = 20, cw = w - padL - padR, ch = h - padT - padB;
+  const X = (j) => padL + Math.min(1, j) * cw, Y = (L) => padT + ch - (N > 1 ? (L - 1) / (N - 1) : 0) * ch;
+  const P = (q) => [X(q[1]), Y(q[0])];
+  const inv = (x, y) => [Math.max(1, Math.min(N, Math.round(1 + (N - 1) * (padT + ch - y) / ch))), Math.max(0, Math.min(1, Math.round((x - padL) / cw * 100) / 100))];
+  cv.geo = { P, inv };
   g.font = '10px ' + cssVar('--f-mono'); g.fillStyle = cssVar('--muted'); g.strokeStyle = cssVar('--line'); g.lineWidth = 1;
-  [0, 0.5, 1].forEach(v => { const y = Math.round(Y(v)) + 0.5; g.beginPath(); g.moveTo(padL, y); g.lineTo(w - 6, y); g.stroke(); g.fillText(v + '%', 2, y + 3); });
-  g.fillText('layer 1', padL, h - 2); const lt = 'layer ' + N; g.fillText(lt, w - 6 - g.measureText(lt).width, h - 2);
-  if (D && mud.doc) { const x = Math.round(X(state.lmax)) + 0.5; g.strokeStyle = cssVar('--muted'); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(x, 8); g.lineTo(x, 8 + ch); g.stroke(); g.setLineDash([]); }
+  [0, 0.5, 1].forEach(v => { const x = Math.round(X(v)) + 0.5; g.beginPath(); g.moveTo(x, padT); g.lineTo(x, padT + ch); g.stroke(); const t = v + '%', tw = g.measureText(t).width; g.fillText(t, Math.min(w - tw - 2, Math.max(padL, x - tw / 2)), h - 4); });
+  g.fillText('layer ' + N, 2, padT + 8); g.fillText('layer 1', 2, padT + ch);
+  if (D && mud.doc) { const y = Math.round(Y(state.lmax)) + 0.5; g.strokeStyle = cssVar('--muted'); g.setLineDash([3, 3]); g.beginPath(); g.moveTo(padL, y); g.lineTo(padL + cw, y); g.stroke(); g.setLineDash([]); }
   g.strokeStyle = cssVar('--accent'); g.lineWidth = 2; g.beginPath();
-  for (let px = 0; px <= cw; px += 2) { const L = 1 + (N - 1) * px / cw, y = Y(rampAt(rampPts, L)); if (px) g.lineTo(padL + px, y); else g.moveTo(padL, y); }
+  for (let py = 0; py <= ch; py += 2) { const L = 1 + (N - 1) * (ch - py) / ch, x = X(rampAt(rampPts, L)); if (py) g.lineTo(x, padT + py); else g.moveTo(x, padT); }
   g.stroke();
   rampPts.forEach((q, i) => {
-    const big = i === rampDrag.i || i === rampDrag.hover;
-    g.fillStyle = cssVar('--accent'); g.beginPath(); g.arc(X(q[0]), Y(q[1]), big ? 6.5 : 5, 0, Math.PI * 2); g.fill();
+    const big = i === rampDrag.i || i === rampDrag.hover, [x, y] = P(q);
+    g.fillStyle = cssVar('--accent'); g.beginPath(); g.arc(x, y, big ? 6.5 : 5, 0, Math.PI * 2); g.fill();
     g.strokeStyle = cssVar('--panel') || '#fff'; g.lineWidth = 1.5; g.stroke();
   });
   if (rampDrag.i >= 0) {  // what the point being dragged sets
-    const q = rampPts[rampDrag.i], t = `layer ${q[0]} · ${fmtNum(q[1], 2)}%`, tw = g.measureText(t).width;
-    const x = Math.max(padL, Math.min(w - 6 - tw, X(q[0]) - tw / 2)), y = Y(q[1]) > 24 ? Y(q[1]) - 11 : Y(q[1]) + 18;
+    const q = rampPts[rampDrag.i], [px, py] = P(q), t = `layer ${q[0]} · ${fmtNum(q[1], 2)}%`, tw = g.measureText(t).width;
+    const x = px + 10 + tw < w ? px + 10 : px - 10 - tw, y = Math.max(padT + 8, Math.min(padT + ch, py + 4));
     g.fillStyle = cssVar('--ink'); g.fillText(t, x, y);
   }
 }
@@ -2838,13 +2841,13 @@ $('mToggle').addEventListener('click', () => { if (mud.on) stopPreview(true); el
 ['mJitter', 'mShift', 'mReach'].forEach(id => $(id).addEventListener('input', request));
 ['mSeed', 'mDir', 'mExtrude', 'mSkirt'].forEach(id => $(id).addEventListener('change', request));
 $('mProg').addEventListener('change', () => { renderRamp(true); request(); });
-// the chart's points can be dragged: sideways sets the layer, up and down the jitter. Double-click the chart to add
+// the chart's points can be dragged: up and down sets the layer, sideways the jitter. Double-click the chart to add
 // a point there, double-click a point to remove it
 (() => {
   const cv = $('mRampChart');
   const at = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  const hit = (x, y) => { const G = cv.geo; if (!G) return -1; let best = -1, bd = 14; rampPts.forEach((q, i) => { const d = Math.hypot(G.X(q[0]) - x, G.Y(q[1]) - y); if (d < bd) { bd = d; best = i; } }); return best; };
-  const toPoint = (x, y) => { const G = cv.geo; return [Math.max(1, Math.min(G.N, Math.round(1 + (G.N - 1) * (x - G.padL) / G.cw))), Math.max(0, Math.min(1, Math.round((8 + G.ch - y) / G.ch * 100) / 100))]; };
+  const hit = (x, y) => { const G = cv.geo; if (!G) return -1; let best = -1, bd = 14; rampPts.forEach((q, i) => { const [px, py] = G.P(q), d = Math.hypot(px - x, py - y); if (d < bd) { bd = d; best = i; } }); return best; };
+  const toPoint = (x, y) => cv.geo.inv(x, y);
   const syncRows = () => $('mRampRows').querySelectorAll('.rrow').forEach(r => {
     const q = rampPts[+r.dataset.i]; if (!q) return; const [ln, jr] = r.querySelectorAll('input');
     ln.value = q[0]; jr.value = q[1]; r.querySelector('output').textContent = fmtNum(q[1], 2) + '%';
@@ -3153,7 +3156,7 @@ const TIPS = {
   '#cmdDetails > summary': 'Every command this file uses, and whether the U1 knows it',
   mToggle: 'Switch between the muddled preview and the original print',
   'label:has(#mProg)': 'Let the jitter change with height, set by points at chosen layers',
-  mRampChart: 'Drag a point: sideways for the layer, up and down for the jitter. Double-click to add a point, double-click a point to remove it. The dashed line is the top layer shown in 3D',
+  mRampChart: 'Drag a point: up and down for the layer, sideways for the jitter. Double-click to add a point, double-click a point to remove it. The dashed line is the top layer shown in 3D. Layer 1 is at the bottom, like the print',
   mRampAdd: 'Add a point at the top layer shown in 3D. Move the layer slider first to pick the height',
   mJitter: 'How messy: 0 is the clean print, 1% is the most the website goes',
   mShift: 'How far moves slide sideways at full jitter',
